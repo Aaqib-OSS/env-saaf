@@ -1,4 +1,4 @@
-export type EnvScalarType = 'string' | 'number' | 'int' | 'bigint' | 'boolean' | 'url' | 'port' | 'email' | 'json' | 'uuid' | 'jwt' | 'hex' | 'ipv4' | 'ipv6' | 'semver' | 'base64' | 'date' | 'file' | 'duration' | 'host' | 'cron';
+export type EnvScalarType = 'string' | 'number' | 'int' | 'integer' | 'bigint' | 'boolean' | 'url' | 'port' | 'email' | 'json' | 'uuid' | 'jwt' | 'hex' | 'ipv4' | 'ipv6' | 'semver' | 'base64' | 'date' | 'file' | 'duration' | 'host' | 'cron';
 export type EnvType = EnvScalarType | 'array';
 
 export type RequiredIfCondition =
@@ -170,7 +170,7 @@ export interface EnvGroupRule<S extends EnvSchema = EnvSchema> {
 export type EnvSchema = Record<string, EnvRule | EnvGroupRule>;
 
 type EnvScalarValue<T> =
-  T extends 'number' | 'int' | 'port' | 'duration' ? number :
+  T extends 'number' | 'int' | 'integer' | 'port' | 'duration' ? number :
   T extends 'bigint' ? bigint :
   T extends 'boolean' ? boolean :
   T extends 'json' ? unknown :
@@ -179,7 +179,7 @@ type EnvScalarValue<T> =
 
 /**
  * The value type of a rule, from the schema's `type` field:
- * 'number' / 'int' / 'port' / 'duration' -> number, 'bigint' -> bigint,
+ * 'number' / 'int' / 'integer' / 'port' / 'duration' -> number, 'bigint' -> bigint,
  * 'boolean' -> boolean,
  * 'json' -> unknown (parsed JSON can be any shape), 'date' -> Date,
  * 'array' -> array of the `of` item type (default `string[]`),
@@ -192,7 +192,7 @@ export type EnvValue<R extends EnvRule> =
   R extends { type: 'array'; of: infer O } ? EnvScalarValue<O>[] :
   R extends { type: 'array' } ? string[] :
   R extends { type: 'number' } ? number :
-  R extends { type: 'int' } ? number :
+  R extends { type: 'int' | 'integer' } ? number :
   R extends { type: 'port' } ? number :
   R extends { type: 'duration' } ? number :
   R extends { type: 'bigint' } ? bigint :

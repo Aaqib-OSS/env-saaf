@@ -76,7 +76,7 @@ Environment inputs are strings. Output below is before an optional `transform`.
 | --- | --- | --- | --- |
 | `string` | Any non-missing text (default type) | `string` | `trim`, `minLength`, `maxLength`, `pattern` (`RegExp` or string) |
 | `number` | Non-empty decimal text, including fractions and exponent notation. Plain integer text must be within the safe-integer range. Rejects radix prefixes (`0x`, `0b`, `0o`), `NaN` and non-finite values. | `number` | `trim`, `min`, `max` |
-| `int` | Plain integer literal within the safe-integer range: optional sign + digits, e.g. `42`, `-3`, `007`. Decimal and scientific spellings (`1.0`, `1e3`) are rejected, as are radix prefixes | `number` | `trim`, `min`, `max` |
+| `int` (alias `integer`) | Plain integer literal within the safe-integer range: optional sign + digits, e.g. `42`, `-3`, `007`. Decimal and scientific spellings (`1.0`, `1e3`) are rejected, as are radix prefixes | `number` | `trim`, `min`, `max` |
 | `bigint` | Plain integer literal: optional sign + digits, e.g. `9007199254740993`, `-3`, `007`. Decimal and scientific spellings (`1.0`, `1e3`) are rejected, as are radix prefixes. Values above `Number.MAX_SAFE_INTEGER` keep full precision | `bigint` | `trim`, `min`, `max` (bigint, integer or integer string) |
 | `boolean` | Case-insensitive `true/false`, `1/0`, `yes/no`, `on/off`, `y/n` | `boolean` | None |
 | `url` | Absolute URL accepted by `new URL()`, without normalization; for `http(s)`, `ws(s)` and `ftp` the hostname must be a DNS name (letters, digits, `.`, `-`, `_`) or an IP address | `string` | `trim`, `minLength`, `maxLength`, `pattern`, `protocols` |
