@@ -2359,9 +2359,9 @@ function collectEnvFile(text) {
           : inner.split(String.fromCharCode(92) + q).join(q);
       }
     } else {
-      // Unquoted value: a '#' at the start of the value or after whitespace begins an inline comment
-      // (PORT=3000 # my port -> 3000; a '#frag' inside a URL without a preceding space is safe)
-      const hash = val.search(/(^|\s)#/);
+      // Unquoted value: a '#' preceded by whitespace begins an inline comment
+      // (PORT=3000 # my port -> 3000; THEME_COLOR=#FF0000 and '#frag' without a preceding space are safe)
+      const hash = val.search(/\s#/);
       if (hash !== -1) val = val.slice(0, hash).trim();
     }
     raw[key] = val;
