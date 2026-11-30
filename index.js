@@ -95,6 +95,29 @@ const TYPE_EXAMPLES = {
 };
 
 const KNOWN_TYPES = new Set(Object.keys(TYPE_EXAMPLES));
+const TYPE_NAMES = [...KNOWN_TYPES, 'integer'];
+const ITEM_TYPE_NAMES = TYPE_NAMES.filter(type => type !== 'array');
+
+function canonicalType(type) {
+  return type === 'integer' ? 'int' : type;
+}
+
+function normalizeTypeAliases(rule) {
+  if (!isObject(rule)) return rule;
+  const type = rule.type;
+  const of = rule.of;
+  if (type !== 'integer' && of !== 'integer') return rule;
+  // Keep inherited options and leave the caller's rule (possibly frozen) alone.
+  const descriptors = Object.getOwnPropertyDescriptors(rule);
+  if (type === 'integer') descriptors.type = { value: canonicalType(type), enumerable: descriptors.type?.enumerable ?? false };
+  if (of === 'integer') descriptors.of = { value: canonicalType(of), enumerable: descriptors.of?.enumerable ?? false };
+  return Object.create(Object.getPrototypeOf(rule), descriptors);
+}
+
+function typeHint(type, candidates) {
+  const suggestion = typeof type === 'string' && nearMissKey(type, candidates);
+  return suggestion ? ` (did you mean "${canonicalType(suggestion)}"?)` : '';
+}
 
 // Types whose coerced value is always a string. String-only options
 // (`pattern`, `minLength`, `maxLength`) are rejected up front on any other
@@ -233,7 +256,7 @@ function flattenSchema(schema, prefix = '') {
   const entries = [];
   const groupOf = new Map();
   walkSchema(schema, (key, rule, path) => {
-    entries.push([key, rule]);
+    entries.push([key, normalizeTypeAliases(rule)]);
     if (path.length > 1) groupOf.set(key, path);
   }, undefined, prefix);
   return { flat: Object.fromEntries(entries), groupOf };
@@ -331,12 +354,13 @@ function validateSchemaRules(schema, warn, patterns = new Map(), prefix = '', an
   const errors = [];
   const keys = new Set(Object.keys(schema).map(key => prefix + key));
   const aliasOwners = new Map();
-  for (const [name, rule] of Object.entries(schema)) {
+  for (const [name, originalRule] of Object.entries(schema)) {
     const key = prefix + name;
-    if (!isObject(rule)) {
+    if (!isObject(originalRule)) {
       errors.push(`${key}: rule must be an object`);
       continue;
     }
+    const rule = normalizeTypeAliases(originalRule);
     // Issue #228: group rule — validate its shape, then its inner rules under
     // their full (prefixed) names so errors read `DB_HOST: ...`, not `HOST`.
     if (rule.schema !== undefined) {
@@ -380,7 +404,7 @@ function validateSchemaRules(schema, warn, patterns = new Map(), prefix = '', an
       errors.push(`${key}: "deprecated" must be a boolean or a string`);
     }
     if (rule.type !== undefined && !KNOWN_TYPES.has(rule.type)) {
-      errors.push(`${key}: unknown type "${rule.type}"`);
+      errors.push(`${key}: unknown type "${rule.type}"${typeHint(rule.type, TYPE_NAMES)}`);
     }
     const effectiveType = rule.type === undefined ? 'string' : rule.type;
     if (KNOWN_TYPES.has(effectiveType) && !STRING_TYPES.has(effectiveType)) {
@@ -669,7 +693,7 @@ function validateSchemaRules(schema, warn, patterns = new Map(), prefix = '', an
       }
     }
     if (rule.of !== undefined && (typeof rule.of !== 'string' || !KNOWN_TYPES.has(rule.of) || rule.of === 'array')) {
-      errors.push(`${key}: "of" must be a valid item type (e.g. 'string', 'number', 'url')`);
+      errors.push(`${key}: "of" must be a valid item type (e.g. 'string', 'number', 'url')${typeHint(rule.of, ITEM_TYPE_NAMES)}`);
     }
     if (rule.separator !== undefined && (typeof rule.separator !== 'string' || rule.separator.length === 0)) {
       errors.push(`${key}: "separator" must be a non-empty string`);
@@ -3650,7 +3674,8 @@ function generateExample(schema) {
   // Budget only growth from synthesized string bounds, not supplied values or normal examples.
   const stringGrowth = { remaining: STRING_EXAMPLE_GROWTH_BUDGET };
   // One entry's comment + KEY=value lines. `key` is always the FULL env name.
-  const entry = (key, rule) => {
+  const entry = (key, originalRule) => {
+    let rule = normalizeTypeAliases(originalRule);
     if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) rule = {};
     // Issue #206: note aliases and requiredIf in the comment, so the
     // generated file documents the fallbacks and conditions a reader needs.
@@ -3841,7 +3866,8 @@ function jsonSchemaDateBound(bound) {
 // Convert one rule to its JSON Schema property, pushing `key` onto `required`
 // when the rule demands it. A group rule nests its inner rules as one object
 // schema instead of falling through to a plain string (issue #262).
-function jsonSchemaForRule(key, rule, required) {
+function jsonSchemaForRule(key, originalRule, required) {
+  const rule = normalizeTypeAliases(originalRule);
   if (groupShape(rule)) {
     const nestedRequired = [];
     const properties = Object.fromEntries(Object.entries(rule.schema).map(([innerKey, innerRule]) =>

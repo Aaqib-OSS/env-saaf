@@ -8628,9 +8628,9 @@ assert.deepStrictEqual(scanCode("const env = process.env; env['DB.PORT']; env[`M
   // Schema errors are structured too.
   assert.throws(() => validateEnv({ PORT: { type: 'emial' } }, {}), e =>
     e instanceof EnvSaafError
-    && e.errors[0] === 'PORT: unknown type "emial"'
+    && e.errors[0] === 'PORT: unknown type "emial" (did you mean "email"?)'
     && e.details[0].key === 'PORT'
-    && e.details[0].message === 'unknown type "emial"');
+    && e.details[0].message === 'unknown type "emial" (did you mean "email"?)');
 
   // Errors not tied to a key keep the full message with an empty key — the
   // colon inside "validateEnv accepts: ..." must not be treated as a separator.
@@ -10576,3 +10576,29 @@ const pathsStringTest = (async () => {
 Promise.all([pathsStringTest, watchModeTest, watchModeErrorPathTest, watchModeEsmSchemaTest, loadEnvAsyncTest, layeredInterpolationTest, formatErrorThrowingHookTest, loadEnvSourceErrorsTest, conflictsWithTest, interpolationOperatorsTest, crossFieldRulesTest])
   .then(() => console.log('env-saaf v1.5.0: all tests passed'))
   .catch((err) => { console.error(err); process.exit(1); });
+
+// Issue #546: integer is equivalent to int throughout the public API.
+{
+  const canonical = {
+    WORKERS: { type: 'int', required: true, min: 1 },
+    PORTS: { type: 'array', of: 'int', choices: [1, 2, 3], default: [1, 2] },
+  };
+  const aliases = {
+    WORKERS: Object.freeze({ ...canonical.WORKERS, type: 'integer' }),
+    PORTS: Object.freeze({ ...canonical.PORTS, of: 'integer' }),
+  };
+  assert.doesNotThrow(() => validateSchema(aliases));
+  assert.deepStrictEqual(validateEnv(aliases, { WORKERS: '3', PORTS: '2,3' }), {
+    WORKERS: 3, PORTS: [2, 3],
+  });
+  assert.deepStrictEqual(validateEnv(aliases, { WORKERS: '3' }), {
+    WORKERS: 3, PORTS: [1, 2],
+  });
+  assert.throws(() => validateEnv(aliases, { WORKERS: '1.5' }), /expected an integer/);
+  assert.deepStrictEqual(toJsonSchema(aliases), toJsonSchema(canonical));
+  assert.doesNotThrow(() => validateEnv(aliases, parseEnvFile(generateExample(aliases))));
+  assert.throws(() => validateSchema({ A: { type: 'integre' } }), /did you mean "int"/i);
+  assert.throws(() => validateSchema({ A: { type: 'array', of: 'emial' } }), /did you mean "email"/i);
+  assert.throws(() => validateSchema({ A: { type: 'unrelated' } }), e =>
+    e.errors[0] === 'A: unknown type "unrelated"');
+}

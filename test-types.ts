@@ -6,6 +6,8 @@ import { loadEnvAsync, validateEnv, loadEnv, EnvSchema, EnvResult, maskValue, ma
 const env = validateEnv({
   PORT: { type: 'port', required: true },
   COUNT: { type: 'number', required: true },
+  WORKERS: { type: 'integer', required: true },
+  WORKER_IDS: { type: 'array', of: 'integer', required: true },
   DEBUG: { type: 'boolean' },
   API_URL: { type: 'url', required: true },
   CONFIG_FILE: { type: 'file', required: true },
@@ -22,6 +24,8 @@ const env = validateEnv({
 // required keys: exact types
 const port: number = env.PORT;
 const count: number = env.COUNT;
+export const workers: number = env.WORKERS;
+export const workerIds: number[] = env.WORKER_IDS;
 const url: string = env.API_URL;
 export const configFile: string = env.CONFIG_FILE;
 const mode: string = env.MODE;
