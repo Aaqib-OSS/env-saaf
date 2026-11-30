@@ -976,6 +976,18 @@ function quotePrintValue(shown) {
     .replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
 }
 
+// Issue #468: quote one array item for print text output when it would not
+// survive a plain join + re-parse — it contains the separator, a double
+// quote, a newline, a ' #' sequence or a leading '#', or it has
+// leading/trailing whitespace. CSV-style double quotes with "" for an inner
+// quote and the same \n / \r escapes quotePrintValue uses, so the printed
+// line round-trips through parseEnvFile + validateEnv.
+function quoteArrayItem(shown, separator) {
+  if (!shown.includes(separator) && !/[\n\r"]|^#| #|^\s|\s$/.test(shown)) return shown;
+  return '"' + shown.replace(/\\/g, '\\\\').replace(/"/g, '""')
+    .replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
+}
+
 function printEffective(schema, values, prefix = '', lines = []) {
   for (const [key, rule] of Object.entries(schema)) {
     if (!Object.prototype.hasOwnProperty.call(values, key)) continue;
@@ -985,12 +997,23 @@ function printEffective(schema, values, prefix = '', lines = []) {
       const value = values[key];
       // Only array rules use delimited env syntax; a json rule may also
       // contain an array, and masked arrays are already redacted strings.
-      const shown = rule.type === 'array' && Array.isArray(value)
-        ? value.map(item => rule.of === 'json' ? JSON.stringify(item) : formatPrintValue(item))
-          .join(rule.separator ?? ',')
-        : formatPrintValue(value);
+      // Issue #468: array items are quoted per item when they contain the
+      // separator (or a quote, newline, ' #' or leading/trailing space), so
+      // print output round-trips; the whole-value quotePrintValue must not
+      // run on top of that, or the quotes themselves would be quoted.
+      let shown;
+      let arrayPrinted = false;
       const isJson = rule.type === 'json' || (rule.type === 'array' && rule.of === 'json');
-      lines.push(`${prefix}${key}=${isJson ? shown : quotePrintValue(shown)}`);
+      if (rule.type === 'array' && Array.isArray(value)) {
+        arrayPrinted = true;
+        shown = rule.of === 'json'
+          ? value.map(item => JSON.stringify(item)).join(rule.separator ?? ',')
+          : value.map(item => quoteArrayItem(formatPrintValue(item), rule.separator ?? ','))
+            .join(rule.separator ?? ',');
+      } else {
+        shown = formatPrintValue(value);
+      }
+      lines.push(`${prefix}${key}=${isJson || arrayPrinted ? shown : quotePrintValue(shown)}`);
     }
   }
   return lines;

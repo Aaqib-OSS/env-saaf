@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: `array` values are parsed CSV-style — a double-quoted item may contain the separator (`NAMES="Doe, John",Smith` gives `['Doe, John', 'Smith']`), `""` inside a quoted item is an escaped quote, whitespace around a quoted item is tolerated, and a quoted item keeps its exact content. Typed items (`of: 'int'`, `of: 'url'`, …) coerce quoted items the same as unquoted ones, and the same parsing applies to array defaults given as strings and to values read from a `.env` file (a quoted segment followed by more content is kept whole instead of silently truncated). An unterminated quote or text after a quoted item fails with the key and the item index. `print` quotes array items that contain the separator (or a quote, newline, ` #` or leading/trailing space), so printed output round-trips (fixes #468).
+
 ## 1.10.0 — 2026-11-30
 
 - Added: `integer` is an alias for `int`, including for array items. Unknown rule types can suggest a nearby valid type (#546).

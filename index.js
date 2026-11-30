@@ -934,6 +934,81 @@ function isTimezone(value) {
   }
 }
 
+// Issue #468: CSV-style splitting for `array` values — a double-quoted item
+// may contain the separator, and "" inside a quoted item is an escaped quote.
+// Whitespace around a quoted item is tolerated; unquoted items come back
+// exactly as `String.split` would return them, so existing behaviour (trim,
+// skipEmpty, per-item coercion) is unchanged. Returns items as
+// { value, quoted } so the caller can keep a quoted item's exact content
+// (no trimming) while unquoted items keep today's rules. Backslash escapes
+// inside a quoted item follow the double-quoted .env rules (\n, \r, \", \\;
+// any other \x stays literal), so a printed value round-trips. Throws an
+// Error naming the key and the 0-based item index on a malformed quote, in
+// the style of the other array errors.
+function splitArrayItems(key, raw, separator) {
+  const items = [];
+  let i = 0;
+  const n = raw.length;
+  let index = 0;
+  while (true) {
+    // Tolerate whitespace before a quoted item; an unquoted item starts at
+    // the original position so its whitespace survives for trim: false.
+    let j = i;
+    while (j < n && /\s/.test(raw[j]) && raw.slice(j, j + separator.length) !== separator) j++;
+    if (j < n && raw[j] === '"') {
+      let value = '';
+      let k = j + 1;
+      let closed = false;
+      while (k < n) {
+        const ch = raw[k];
+        if (ch === '\\' && k + 1 < n) {
+          const next = raw[k + 1];
+          if (next === 'n') { value += '\n'; k += 2; continue; }
+          if (next === 'r') { value += '\r'; k += 2; continue; }
+          if (next === '"') { value += '"'; k += 2; continue; }
+          if (next === '\\') { value += '\\'; k += 2; continue; }
+          value += ch + next; k += 2; continue;
+        }
+        if (ch === '"') {
+          if (raw[k + 1] === '"') { value += '"'; k += 2; continue; }
+          closed = true;
+          break;
+        }
+        value += ch;
+        k++;
+      }
+      if (!closed) {
+        throw new Error(`${key}[${index}]: unterminated quoted item — a double-quoted array item must end with a closing " (e.g. '"a,b",c')`);
+      }
+      items.push({ value, quoted: true });
+      // After the closing quote only whitespace may follow before the
+      // separator or the end of the value.
+      let m = k + 1;
+      while (m < n && /\s/.test(raw[m])) m++;
+      if (m >= n) break;
+      if (raw.slice(m, m + separator.length) !== separator) {
+        throw new Error(`${key}[${index}]: unexpected ${JSON.stringify(raw.slice(m, m + 10))} after quoted item — a quoted item must be followed by ${JSON.stringify(separator)} or the end of the value`);
+      }
+      i = m + separator.length;
+      index++;
+      if (i >= n) { items.push({ value: '', quoted: false }); break; }
+      continue;
+    }
+    // Unquoted item: runs to the next separator (or the end), exactly as
+    // String.split would cut it.
+    const end = raw.indexOf(separator, i);
+    if (end === -1) {
+      items.push({ value: raw.slice(i), quoted: false });
+      break;
+    }
+    items.push({ value: raw.slice(i, end), quoted: false });
+    i = end + separator.length;
+    index++;
+    if (i >= n) { items.push({ value: '', quoted: false }); break; }
+  }
+  return items;
+}
+
 function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 'string', separator = ',', skipEmpty = false) {
   // trim: false (issue #84) keeps the raw value exactly as provided — for
   // values where the whitespace IS the value (a password with a significant
@@ -1319,11 +1394,19 @@ function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 
       // default) and coerce each item with `of` (default 'string'). Empty items
       // are rejected rather than silently dropped so accidental double or
       // trailing separators fail fast with the offending index and value.
+      // Issue #468: a string value is split CSV-style — a double-quoted item
+      // may contain the separator, "" inside it is an escaped quote, and its
+      // exact content survives (no trimming); unquoted items behave exactly
+      // as before. The same parsing applies to array defaults given as strings.
       let parts;
       if (Array.isArray(raw)) {
-        parts = raw;
+        parts = raw.map((item) => ({ value: item, quoted: false }));
       } else if (typeof raw === 'string') {
-        parts = raw.split(separator);
+        // `of: 'json'` is exempt: quotes there are JSON string syntax, not
+        // CSV quoting — `"word"` must reach JSON.parse with its quotes.
+        parts = (of || 'string') === 'json'
+          ? raw.split(separator).map((value) => ({ value, quoted: false }))
+          : splitArrayItems(key, raw, separator);
       } else {
         throw new Error(`${key}: expected a delimited list (e.g. ${TYPE_EXAMPLES.array}), got "${shown}"`);
       }
@@ -1331,21 +1414,24 @@ function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 
         // Issue #348: drop accidental empty items (trailing or doubled
         // separators) before indexing, so the error index and the counts match
         // the items that remain.
-        parts = parts.filter((part) => typeof part === 'string' ? (trim ? part.trim() : part) !== '' : part !== undefined && part !== null);
+        parts = parts.filter(({ value: part }) => typeof part === 'string' ? (trim ? part.trim() : part) !== '' : part !== undefined && part !== null);
       }
       const itemType = of || 'string';
-      return parts.map((part, i) => {
+      return parts.map(({ value: part, quoted }, i) => {
         const itemKey = `${key}[${i}]`;
-        const itemVal = typeof part === 'string' ? (trim ? part.trim() : part) : part;
+        // A quoted item keeps its exact content; the rule's trim applies to
+        // unquoted items only (issue #468).
+        const itemTrim = trim && !quoted;
+        const itemVal = typeof part === 'string' ? (itemTrim ? part.trim() : part) : part;
         if (itemVal === undefined || itemVal === null || itemVal === '') {
           if (itemType === 'string') {
             const rawStr = part === undefined || part === null ? '' : String(part);
             const itemShown = sensitive ? maskValue(rawStr) : rawStr;
             throw new Error(`${itemKey}: expected a non-empty value, got "${itemShown}"`);
           }
-          return coerce(itemKey, part === undefined || part === null ? '' : part, itemType, trim, protocols, sensitive);
+          return coerce(itemKey, part === undefined || part === null ? '' : part, itemType, itemTrim, protocols, sensitive);
         }
-        return coerce(itemKey, part, itemType, trim, protocols, sensitive);
+        return coerce(itemKey, part, itemType, itemTrim, protocols, sensitive);
       });
     }
     default: throw new Error(`${key}: unknown type "${type}"`);
@@ -2258,9 +2344,20 @@ function collectEnvFile(text) {
       // literal apart from that. Double-quoted values also expand \n and
       // \r (issue #333, dotenv parity); other backslashes are left
       // untouched (C:\path stays literal), and \\n stays literal too.
-      const inner = end === -1 ? val.slice(1) : val.slice(1, end);
-      val = quote === 'double' ? expandDoubleQuotedEscapes(inner)
-        : inner.split(String.fromCharCode(92) + q).join(q);
+      // Issue #468: a quoted segment followed by more content ("a,b",c) is a
+      // mixed value, not a quoted value with a comment — keep the whole raw
+      // text so the array parser downstream can see the quotes. Only a
+      // comment after the closing quote is still dropped; anything else used
+      // to be silently discarded.
+      const rest = end === -1 ? '' : val.slice(end + 1).trim();
+      if (end !== -1 && rest !== '' && !rest.startsWith('#')) {
+        quote = 'none';
+        val = val.trim();
+      } else {
+        const inner = end === -1 ? val.slice(1) : val.slice(1, end);
+        val = quote === 'double' ? expandDoubleQuotedEscapes(inner)
+          : inner.split(String.fromCharCode(92) + q).join(q);
+      }
     } else {
       // Unquoted value: a '#' at the start of the value or after whitespace begins an inline comment
       // (PORT=3000 # my port -> 3000; a '#frag' inside a URL without a preceding space is safe)
