@@ -5364,6 +5364,116 @@ assert.deepStrictEqual(
   assert.match(exArr, /^DEFAULTS=80;443$/m);
   assert.match(exArr, /^SECRET_LIST=a,b,c$/m);
 }
+
+// Issue #468: `array` items may be double-quoted so a value can contain the
+// separator — CSV-style, with "" as an escaped quote. The same parsing
+// applies to array defaults given as strings, and to values read from a
+// .env file (a quoted segment followed by more content is kept whole).
+{
+  // The issue's repro.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"a,b",c' }).A,
+    ['a,b', 'c'],
+  );
+  // Escaped quotes: a doubled quote inside a quoted item is one quote.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"say ""hi""",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // A backslash-escaped quote works too, like double-quoted .env values.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"say \\"hi\\"",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // Whitespace around a quoted item is tolerated; its exact content survives.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: ' "a,b" , c ' }).A,
+    ['a,b', 'c'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '" a ",b' }).A,
+    [' a ', 'b'],
+  );
+  // Typed items coerce quoted items the same as unquoted ones.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'int' } }, { A: '" 5 ",6' }).A,
+    [5, 6],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'url' } }, { A: '"https://a.example/x,y",https://b.example' }).A,
+    ['https://a.example/x,y', 'https://b.example'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'boolean' } }, { A: '"yes",no' }).A,
+    [true, false],
+  );
+  // Custom and multi-character separators.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', separator: ';' } }, { A: '"a;b";c' }).A,
+    ['a;b', 'c'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', separator: '::' } }, { A: '"a::b"::c' }).A,
+    ['a::b', 'c'],
+  );
+  // A quoted item may hold a newline via the \n escape, like double-quoted
+  // .env values.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"a\\nb",c' }).A,
+    ['a\nb', 'c'],
+  );
+  // Unquoted items behave exactly as before, including trim: false.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', trim: false } }, { A: ' a , b ' }).A,
+    [' a ', ' b '],
+  );
+  // `of: 'json'` is exempt: quotes there are JSON string syntax, not CSV
+  // quoting — `"word"` must reach JSON.parse with its quotes.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'json', separator: '|' } }, { A: '{"n":1}|false|"word"|[2]|null' }).A,
+    [{ n: 1 }, false, 'word', [2], null],
+  );
+  // A quote in the middle of an unquoted item stays literal.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: 'say "hi",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // The same parsing applies to array defaults given as strings.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', default: '"a,b",c' } }, {}).A,
+    ['a,b', 'c'],
+  );
+  // Malformed quotes fail with the key and the item index.
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"a,b' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: unterminated quoted item — a double-quoted array item must end with a closing " (e.g. \'"a,b",c\')',
+  );
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"a"b,c' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: unexpected "b,c" after quoted item — a quoted item must be followed by "," or the end of the value',
+  );
+  // A quoted empty item is still an empty item: rejected, or dropped by skipEmpty.
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"",c' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: expected a non-empty value, got ""',
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', skipEmpty: true } }, { A: '"",c' }).A,
+    ['c'],
+  );
+  // .env file values keep the quotes: a quoted segment followed by more
+  // content is a mixed value, not a truncated quoted value.
+  assert.deepStrictEqual(parseEnvFile('A="a,b",c\n'), { A: '"a,b",c' });
+  assert.deepStrictEqual(parseEnvFile('A="a,b" , c\n'), { A: '"a,b" , c' });
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, parseEnvFile('A="a,b",c\n')).A,
+    ['a,b', 'c'],
+  );
+  // Whole quoted values and comments after a closing quote are unchanged.
+  assert.deepStrictEqual(parseEnvFile('A="x # y"\n'), { A: 'x # y' });
+  assert.deepStrictEqual(parseEnvFile('A="x" # note\n'), { A: 'x' });
+}
+
 // Issue #205: aliases must not populate multiple declared keys.
 {
   const cases = [

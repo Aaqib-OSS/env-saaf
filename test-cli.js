@@ -519,7 +519,7 @@ try {
     assert.strictEqual(revealed.stdout, 'HIDDEN=alpha,beta\nAPI_KEY=12,34\n');
   }
 
-  // --- print: bigint items and separator-containing defaults stay literal (#529) ---
+  // --- print: bigint items stay literal; separator-containing items are quoted (#529, #468) ---
   {
     const dir = mkProject({
       '.env': '',
@@ -530,8 +530,9 @@ try {
     });
     const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
     assert.strictEqual(text.status, 0, text.stderr);
-    // Escaping items that contain the separator is deferred to #468.
-    assert.strictEqual(text.stdout, 'IDS=9007199254740993,-9007199254740993\nVALUES=a,b,c\n');
+    // Issue #468: an item containing the separator is quoted, so the printed
+    // line parses back to the same values instead of splitting in two.
+    assert.strictEqual(text.stdout, 'IDS=9007199254740993,-9007199254740993\nVALUES="a,b",c\n');
   }
 
   // --- print text output round-trips through parseEnvFile + validateEnv (#536)
@@ -662,6 +663,26 @@ try {
     assert.match(textOut.stdout, /^QUOTED="say \\"hi\\""$/m);
     assert.match(textOut.stdout, /^HASHED="has #hash"$/m);
     assert.match(textOut.stdout, /^PLAIN=plain$/m);
+    const schema = require(path.join(dir, 'env.schema.js'));
+    const expected = validateEnv(schema, parseEnvFile(fs.readFileSync(path.join(dir, '.env'), 'utf8')));
+    assert.deepStrictEqual(validateEnv(schema, parseEnvFile(textOut.stdout)), expected);
+  }
+
+  // --- print quotes array items that contain the separator, so text output round-trips (#468)
+  {
+    const dir = mkProject({
+      '.env': 'NAMES="Doe, John",Smith\nNOTES="say ""hi""",ok\nPLAIN=alpha,beta\n',
+      'env.schema.js': `module.exports = {
+        NAMES: { type: 'array' },
+        NOTES: { type: 'array' },
+        PLAIN: { type: 'array' },
+      };\n`,
+    });
+    const textOut = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(textOut.status, 0, textOut.stderr);
+    assert.match(textOut.stdout, /^NAMES="Doe, John",Smith$/m);
+    assert.match(textOut.stdout, /^NOTES="say ""hi""",ok$/m);
+    assert.match(textOut.stdout, /^PLAIN=alpha,beta$/m);
     const schema = require(path.join(dir, 'env.schema.js'));
     const expected = validateEnv(schema, parseEnvFile(fs.readFileSync(path.join(dir, '.env'), 'utf8')));
     assert.deepStrictEqual(validateEnv(schema, parseEnvFile(textOut.stdout)), expected);
