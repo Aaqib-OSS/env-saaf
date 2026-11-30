@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: `print` text output now double-quotes values that need quoting to survive `parseEnvFile` — values with a newline, leading/trailing whitespace, a double quote, a leading `#` or ` #` — so piping `print` output back into a `.env` file returns the same values instead of throwing `line 2: expected KEY=VALUE` or silently changing them. Newlines are escaped as `\n`, so output stays one line per key; plain values and JSON values are unchanged (fixes #559).
+
+- Tests: restored the CLI integration tests lost when #543 was merged — the `print` round-trip suite (#536), the array-syntax and URL-redaction coverage (#505, #529) and the `init --from-example` jwt inference test (#493) — and extended the round-trip suite with the quoting shapes from #559.
+
 - Fixed: `print --json` serializes `bigint` values (including array items and grouped fields) as decimal strings such as `"9007199254740993"`, instead of exiting 1 with `TypeError: Do not know how to serialize a BigInt`. Masking and non-bigint JSON output are unchanged (fixes #556).
 
 - Fixed: `generateExample` sizes a `hex` example from `length` alone (`{ type: 'hex', length: 64 }` used to get `deadbeef` and fail its own rule), and grows the `jwt` example's signature to a `minLength` longer than the token.

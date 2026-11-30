@@ -957,6 +957,19 @@ function formatPrintValue(value) {
       : String(value);
 }
 
+// Issue #559: quote a printed value when it needs quoting to survive
+// parseEnvFile — a newline, leading/trailing whitespace, a double quote, a
+// leading '#' or ' #' would otherwise change or break the value on the way
+// back in (the newline case threw `line 2: expected KEY=VALUE`; the rest
+// silently changed the value). Backslashes and quotes are escaped and
+// newlines become \n, so the output stays one line per key. JSON values keep
+// their JSON syntax — it already round-trips — and are never quoted.
+function quotePrintValue(shown) {
+  if (!/[\n\r"]|^\s|\s$| #|^#/.test(shown)) return shown;
+  return '"' + shown.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
+}
+
 function printEffective(schema, values, prefix = '', lines = []) {
   for (const [key, rule] of Object.entries(schema)) {
     if (!Object.prototype.hasOwnProperty.call(values, key)) continue;
@@ -970,7 +983,8 @@ function printEffective(schema, values, prefix = '', lines = []) {
         ? value.map(item => rule.of === 'json' ? JSON.stringify(item) : formatPrintValue(item))
           .join(rule.separator ?? ',')
         : formatPrintValue(value);
-      lines.push(`${prefix}${key}=${shown}`);
+      const isJson = rule.type === 'json' || (rule.type === 'array' && rule.of === 'json');
+      lines.push(`${prefix}${key}=${isJson ? shown : quotePrintValue(shown)}`);
     }
   }
   return lines;
