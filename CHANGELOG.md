@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.10.0 — 2026-11-30
+
 - Added: `integer` is an alias for `int`, including for array items. Unknown rule types can suggest a nearby valid type (#546).
 - Fixed: `loadEnv` and `loadEnvAsync` now report the same clear error when given a directory, including on Node 26.
 - Added: `init --from-env` infers a schema from an existing local environment file and generates a matching `.env.example` without copying any source values (fixes #535).
