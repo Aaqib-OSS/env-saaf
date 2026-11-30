@@ -284,6 +284,63 @@ try {
     assert.match(r.stdout, /Usage: env-saaf/);
   }
 
+  // --- print --json serializes bigint as a decimal string (issue #556) --------
+  {
+    const dir = mkProject({
+      'env.schema.cjs': "module.exports = { ORDER_ID: { type: 'bigint', required: true } };\n",
+      '.env': 'ORDER_ID=9007199254740993\n',
+    });
+    const text = run(['print', dir, '--schema', 'env.schema.cjs'], dir);
+    assert.strictEqual(text.status, 0, text.stderr);
+    assert.match(text.stdout, /^ORDER_ID=9007199254740993\n$/);
+
+    const r = run(['print', dir, '--schema', 'env.schema.cjs', '--json'], dir);
+    assert.strictEqual(r.status, 0, `print --json should exit 0, got ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.strictEqual(r.stderr, '');
+    const payload = JSON.parse(r.stdout);
+    assert.strictEqual(payload.ORDER_ID, '9007199254740993');
+    assert.strictEqual(typeof payload.ORDER_ID, 'string');
+    assert.ok(!r.stdout.includes('9007199254740993') || payload.ORDER_ID === '9007199254740993');
+  }
+
+  {
+    const dir = mkProject({
+      'env.schema.cjs': "module.exports = { IDS: { type: 'array', of: 'bigint', required: true } };\n",
+      '.env': 'IDS=9007199254740993,9007199254740994\n',
+    });
+    const r = run(['print', dir, '--schema', 'env.schema.cjs', '--json'], dir);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.deepStrictEqual(JSON.parse(r.stdout).IDS, ['9007199254740993', '9007199254740994']);
+  }
+
+  {
+    const dir = mkProject({
+      'env.schema.cjs': "module.exports = { db: { prefix: 'DB_', schema: { ORDER_ID: { type: 'bigint', required: true } } } };\n",
+      '.env': 'DB_ORDER_ID=9007199254740993\n',
+    });
+    const r = run(['print', dir, '--schema', 'env.schema.cjs', '--json'], dir);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(JSON.parse(r.stdout).db.ORDER_ID, '9007199254740993');
+  }
+
+  {
+    const dir = mkProject({
+      'env.schema.cjs': "module.exports = { ORDER_ID: { type: 'bigint', required: true, sensitive: true }, PORT: { type: 'port', required: true } };\n",
+      '.env': 'ORDER_ID=9007199254740993\nPORT=8080\n',
+    });
+    const masked = run(['print', dir, '--schema', 'env.schema.cjs', '--json'], dir);
+    assert.strictEqual(masked.status, 0, masked.stderr);
+    const maskedPayload = JSON.parse(masked.stdout);
+    assert.strictEqual(maskedPayload.ORDER_ID, '[REDACTED]');
+    assert.strictEqual(maskedPayload.PORT, 8080);
+
+    const revealed = run(['print', dir, '--schema', 'env.schema.cjs', '--json', '--reveal'], dir);
+    assert.strictEqual(revealed.status, 0, revealed.stderr);
+    const revealedPayload = JSON.parse(revealed.stdout);
+    assert.strictEqual(revealedPayload.ORDER_ID, '9007199254740993');
+    assert.strictEqual(revealedPayload.PORT, 8080);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });

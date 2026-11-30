@@ -1008,11 +1008,18 @@ async function runPrint() {
   // explicit opt-in for local debugging; without it output is always masked.
   const masked = revealOpt ? env : maskBySchema(schema, env);
   if (jsonMode) {
-    console.log(JSON.stringify(masked, null, 2));
+    // Issue #556: JSON.stringify throws on bigint. Decimal strings keep digits
+    // above Number.MAX_SAFE_INTEGER; toJsonSchema already uses the same form.
+    // Masked secrets are already strings ('[REDACTED]' or a masked numeral).
+    console.log(JSON.stringify(masked, jsonPrintReplacer, 2));
   } else {
     printEffective(schema, masked).forEach((line) => console.log(line));
   }
   return 0;
+}
+
+function jsonPrintReplacer(_key, value) {
+  return typeof value === 'bigint' ? value.toString() : value;
 }
 
 function printScanResult(vars, locations) {
