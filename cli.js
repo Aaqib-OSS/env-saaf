@@ -34,6 +34,7 @@
  *                           string entries and listed on stdout (issue #171). In a
  *                           "type": "module" project the starter is env.schema.cjs
  *                           instead, so it still loads with require() (issue #184)
+ *   env-saaf init  [dir] --from-env[=file] [--schema file] [--force] [--groups] — infer types from a local .env and scaffold a template.
  *   env-saaf init  [dir] --from-example[=file] [--schema file] [--force] [--groups] — like the
  *                           above, but the starter schema is inferred from an
  *                           existing example file (default .env.example): each key's
@@ -61,7 +62,7 @@ if (argv.includes('--version') || argv.includes('-v')) {
 // Output is already plain in every mode, including when NO_COLOR is set.
 while (argv[0] === '--no-color') argv.shift();
 const cmd = argv[0];
-const USAGE = 'Usage: env-saaf check [dir | file] [--file name] [--schema file] [--values file] [--exclude pattern] [--json] [--json-schema] [--watch] [--fix] | env-saaf scan [dir | file | --stdin] [--file name] [--exclude pattern] [--json] [--watch] | env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] | env-saaf example [dir] [--write[=file]] [--force] [--schema file] | env-saaf init [dir] [--schema file] [--force] [--from-example[=file]]\n'
+const USAGE = 'Usage: env-saaf check [dir | file] [--file name] [--schema file] [--values file] [--exclude pattern] [--json] [--json-schema] [--watch] [--fix] | env-saaf scan [dir | file | --stdin] [--file name] [--exclude pattern] [--json] [--watch] | env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] | env-saaf example [dir] [--write[=file]] [--force] [--schema file] | env-saaf init [dir] [--schema file] [--force] [--from-example[=file] | --from-env[=file]]\n'
   + 'Global options: --no-color, --version / -v (before or after the command).';
 // --help / -h / help: print usage and exit 0 (asking for help is not an error — this used to exit 2)
 if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
@@ -115,6 +116,7 @@ function fatalExit(code) {
   if (watchActive) throw new WatchExit(code);
   process.exit(code);
 }
+let fromEnvOpt = null;
 let fromExampleOpt = null; // null = off; true = bare flag; string = --from-example=file
 let groupsOpt = false;
 // Issue #278: tokens starting with `--` that match no known flag, and
@@ -147,6 +149,8 @@ for (let i = 1; i < argv.length; i++) {
   else if (a === '--watch') watchOpt = true;
   else if (a === '--fix') fixOpt = true;
   else if (a === '--stdin') stdinOpt = true;
+  else if (a === '--from-env') fromEnvOpt = '.env';
+  else if (a.startsWith('--from-env=')) fromEnvOpt = a.slice('--from-env='.length) || '.env';
   else if (a === '--from-example') fromExampleOpt = true;
   else if (a.startsWith('--from-example=')) fromExampleOpt = a.slice('--from-example='.length) || '.env.example';
   else if (a === '--groups') groupsOpt = true;
@@ -197,7 +201,7 @@ const COMMAND_FLAGS = {
   scan: ['--file', '--exclude', '--json', '--watch', '--stdin'],
   print: ['--schema', '--file', '--json', '--reveal'],
   example: ['--write', '--force', '--schema'],
-  init: ['--schema', '--force', '--from-example', '--groups'],
+  init: ['--schema', '--force', '--from-example', '--from-env', '--groups'],
 };
 // Issue #354: project config — the CLI reads defaults from the `env-saaf` key
 // in the project's package.json, so `check` / `scan` / `print` / `example` /
@@ -294,6 +298,7 @@ if (COMMAND_FLAGS[cmd]) {
   if (stdinOpt) seenFlags.add('--stdin');
   if (valuesOpt !== null) seenFlags.add('--values');
   if (excludeOpts.length) seenFlags.add('--exclude');
+  if (fromEnvOpt !== null) seenFlags.add('--from-env');
   if (fromExampleOpt !== null) seenFlags.add('--from-example');
   if (groupsOpt) seenFlags.add('--groups');
   let flagError = null;
@@ -302,6 +307,7 @@ if (COMMAND_FLAGS[cmd]) {
   else {
     const bad = [...seenFlags].find(f => !COMMAND_FLAGS[cmd].includes(f));
     if (bad) flagError = `flag ${bad} is not supported for ${cmd}`;
+    else if (fromEnvOpt !== null && fromExampleOpt !== null) flagError = '--from-env cannot be combined with --from-example';
     else if (stdinOpt && positional.length > 0) flagError = '--stdin cannot be combined with a directory argument';
     else if (stdinOpt && watchOpt) flagError = '--stdin cannot be combined with --watch';
     else if (valuesOpt !== null && !schemaOpt) flagError = '--values needs --schema <file>';
@@ -424,7 +430,7 @@ function inferTypeFromSample(sample) {
 // Issue #263: with --groups, keys sharing a common prefix (at least two
 // characters before the first '_', shared by at least two keys) fold into
 // a grouped schema (prefix: 'PREFIX_') keeping the same per-key type inference.
-function schemaFromExample(hint, exampleName, entries, scannedKeys = [], groups = false) {
+function schemaFromExample(hint, exampleName, entries, scannedKeys = [], groups = false, sourceFlag = '--from-example') {
   const jsKey = k => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k));
   const seen = new Set(entries.map(([k]) => k));
   let inferred;
@@ -472,7 +478,7 @@ function schemaFromExample(hint, exampleName, entries, scannedKeys = [], groups 
     ? `\n  // Found by scanning this project's code (process.env reads) — not in ${exampleName};\n  // typed as string for now; tighten the type, or delete, as needed.\n`
       + extra.map(k => `  ${jsKey(k)}: { type: 'string' },\n`).join('')
     : '';
-  return `// Starter schema inferred by env-saaf init --from-example from ${exampleName} — review every rule.\n// ${hint}\nmodule.exports = {\n${inferred.join('\n')}\n${scanned}};\n`;
+  return `// Starter schema inferred by env-saaf init ${sourceFlag} from ${exampleName} — review every rule.\n// ${hint}\nmodule.exports = {\n${inferred.join('\n')}\n${scanned}};\n`;
 }
 
 function resolveFileContextDir(actualFile, pkgDir) {
@@ -1568,11 +1574,34 @@ if (cmd === 'scan' || cmd === 'check') {
     console.error(`env-saaf: schema ${schemaName} would be treated as an ES module in this project — use a .cjs file instead (e.g. --schema env.schema.cjs)`);
     process.exit(2);
   }
+  const templatePath = path.resolve(dir, '.env.example');
+  const inferenceName = fromEnvOpt === null
+    ? exampleOpt
+    : JSON.stringify(fromEnvOpt).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const envInputPath = fromEnvOpt === null ? null : path.resolve(dir, fromEnvOpt);
+  if (envInputPath !== null) {
+    const input = fs.statSync(envInputPath, { throwIfNoEntry: false });
+    if (!input || !input.isFile()) {
+      console.error(`env-saaf: ${inferenceName} not found in ${dir} — nothing to infer a schema from`);
+      process.exit(2);
+    }
+    const schemaOutput = fs.statSync(schemaPath, { throwIfNoEntry: false });
+    const templateOutput = fs.statSync(templatePath, { throwIfNoEntry: false });
+    if ([schemaOutput, templateOutput].some(output => output && output.dev === input.dev && output.ino === input.ino)) {
+      console.error('env-saaf: --from-env would overwrite the input file');
+      process.exit(2);
+    }
+    if (schemaPath === templatePath ||
+        (schemaOutput && templateOutput && schemaOutput.dev === templateOutput.dev && schemaOutput.ino === templateOutput.ino)) {
+      console.error('env-saaf: the schema and the example must be different files');
+      process.exit(2);
+    }
+  }
   // Issue #232: with --from-example the example file already exists and is
   // left untouched, so only the schema file participates in the refusal.
   const existing = exampleOpt
-    ? [schemaName].filter(n => fs.existsSync(path.join(dir, n)))
-    : [schemaName, '.env.example'].filter(n => fs.existsSync(path.join(dir, n)));
+    ? [schemaName].filter(n => fs.existsSync(path.resolve(dir, n)))
+    : [schemaName, '.env.example'].filter(n => fs.existsSync(path.resolve(dir, n)));
   if (existing.length && !forceOpt) {
     const verb = existing.length === 1 ? 'already exists' : 'already exist';
     const them = existing.length === 1 ? 'it' : 'them';
@@ -1591,6 +1620,8 @@ if (cmd === 'scan' || cmd === 'check') {
       process.exit(2);
     }
     entries = Object.entries(readEnvFile(examplePath));
+  } else if (envInputPath !== null) {
+    entries = Object.entries(readEnvFile(envInputPath));
   }
 
   // The example runs from the project root, even when init received a directory.
@@ -1623,11 +1654,12 @@ if (cmd === 'scan' || cmd === 'check') {
   // MISSING lines to merge by hand. Keys the fixed scaffold already declares
   // are not duplicated; a directory with no code yet scans to nothing and the
   // scaffold is exactly as before.
-  const discovered = exampleOpt
+  const discovered = entries
     ? scanDir(dir) // schemaFromExample drops the ones the example already lists
     : scanDir(dir).filter(k => !starterKeys.includes(k));
-  if (exampleOpt) {
-    fs.writeFileSync(schemaPath, schemaFromExample(hint, exampleOpt, entries, discovered, groupsOpt));
+  if (entries) {
+    const sourceFlag = fromEnvOpt === null ? '--from-example' : '--from-env';
+    fs.writeFileSync(schemaPath, schemaFromExample(hint, inferenceName, entries, discovered, groupsOpt, sourceFlag));
   } else {
     fs.writeFileSync(schemaPath, starterSchema(hint, discovered));
   }
@@ -1643,11 +1675,17 @@ if (cmd === 'scan' || cmd === 'check') {
     // is never written (or overwritten) here.
     console.log(`env-saaf: wrote ${schemaName} inferred from ${exampleOpt} (${keys} variable${keys === 1 ? '' : 's'}) — ${exampleOpt} left untouched`);
   } else {
-    fs.writeFileSync(path.join(dir, '.env.example'), generateExample(starter));
+    let template = generateExample(starter);
+    if (fromEnvOpt !== null) {
+      // Secret-named keys in a real-env scaffold are prompts to supply a value.
+      template = template.replace(/^([^#=\n]+)=.*$/gm,
+        (line, key) => looksSecretName(key) ? `${key}=` : line);
+    }
+    fs.writeFileSync(templatePath, template);
     console.log(`env-saaf: wrote ${schemaName} and .env.example (${keys} variable${keys === 1 ? '' : 's'})`);
   }
   if (discovered.length) {
-    const folded = exampleOpt ? discovered.filter(k => !entries.some(([ek]) => ek === k)) : discovered;
+    const folded = entries ? discovered.filter(k => !entries.some(([ek]) => ek === k)) : discovered;
     if (folded.length) {
       console.log(`env-saaf: folded in ${folded.length} key${folded.length === 1 ? '' : 's'} found by scanning the code: ${folded.join(', ')}`);
     }

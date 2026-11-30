@@ -239,6 +239,57 @@ try {
     assert.match(again.stderr, /already exist/);
   }
 
+  // --- init --from-env infers types and never copies source values ------------
+  {
+    const source = 'PORT=4321\nDEBUG=true\nAPI_SECRET=sensitive-fixture-content\nAPP_LABEL=private-label\n';
+    const dir = mkProject({ '.env': source, 'src/app.js': 'console.log(process.env.PORT);\n' });
+    const init = run(['init', dir, '--from-env'], dir);
+    assert.strictEqual(init.status, 0, init.stderr);
+    const schema = path.join(dir, 'env.schema.js');
+    assert.deepStrictEqual(require(schema), {
+      PORT: { type: 'port' },
+      DEBUG: { type: 'boolean' },
+      API_SECRET: { type: 'string' },
+      APP_LABEL: { type: 'string' },
+    });
+    const example = fs.readFileSync(path.join(dir, '.env.example'), 'utf8');
+    assert.match(example, /^API_SECRET=$/m);
+    assert.doesNotMatch(example + fs.readFileSync(schema, 'utf8') + init.stdout, /sensitive-fixture-content|private-label|4321/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, '.env'), 'utf8'), source);
+    const check = run(['check', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(check.status, 0, check.stdout + check.stderr);
+  }
+
+  {
+    const source = 'PORT=4321\n';
+    const dir = mkProject({ '.env.local': source, '.env.example': 'OLD=template\n' });
+    const args = ['init', dir, '--from-env=.env.local'];
+    const refusal = run(args, dir);
+    assert.strictEqual(refusal.status, 1);
+    assert.match(refusal.stderr, /\.env\.example already exists/);
+    assert.ok(!fs.existsSync(path.join(dir, 'env.schema.js')));
+    const alias = run([...args, '--schema', '.env.local', '--force'], dir);
+    assert.strictEqual(alias.status, 2);
+    assert.match(alias.stderr, /would overwrite the input/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, '.env.local'), 'utf8'), source);
+    const init = run([...args, '--force'], dir);
+    assert.strictEqual(init.status, 0, init.stderr);
+    const check = run(['check', dir, '--schema', 'env.schema.js', '--values', '.env.local'], dir);
+    assert.strictEqual(check.status, 0, check.stdout + check.stderr);
+  }
+
+  {
+    const dir = mkProject({});
+    const missing = run(['init', dir, '--from-env'], dir);
+    assert.strictEqual(missing.status, 2);
+    assert.match(missing.stderr, /\.env\x22? not found/);
+    const mixed = run(['init', dir, '--from-env', '--from-example'], dir);
+    assert.strictEqual(mixed.status, 2);
+    assert.match(mixed.stderr, /--from-env cannot be combined with --from-example/);
+    assert.ok(!fs.existsSync(path.join(dir, '.env.example')));
+    assert.ok(!fs.existsSync(path.join(dir, 'env.schema.js')));
+  }
+
   // --- init -> check round-trip in a "type": "module" project (issue #184) ---
   {
     const dir = mkProject({

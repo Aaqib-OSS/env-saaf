@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: `init --from-env` infers a schema from an existing local environment file and generates a matching `.env.example` without copying any source values (fixes #535).
 - Fixed: `print` text output now double-quotes values that need quoting to survive `parseEnvFile` — values with a newline, leading/trailing whitespace, a double quote, a leading `#` or ` #` — so piping `print` output back into a `.env` file returns the same values instead of throwing `line 2: expected KEY=VALUE` or silently changing them. Newlines are escaped as `\n`, so output stays one line per key; plain values and JSON values are unchanged (fixes #559).
 
 - Tests: restored the CLI integration tests lost when #543 was merged — the `print` round-trip suite (#536), the array-syntax and URL-redaction coverage (#505, #529) and the `init --from-example` jwt inference test (#493) — and extended the round-trip suite with the quoting shapes from #559.
