@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.10.0 — 2026-11-30
+
 - Added: `integer` is an alias for `int`, including for array items. Unknown rule types can suggest a nearby valid type (#546).
 - Fixed: `loadEnv` and `loadEnvAsync` now report the same clear error when given a directory, including on Node 26.
 - Fixed: a plain self-reference without a fallback (`A=${A}-x`) stays literal instead of re-expanding the raw value on every round and amplifying the surrounding text into `${A}-x-x-x-x-x-x`. It is treated as a one-key cycle, like the two-key cycle `A=${B}, B=${A}`; a self-reference with a default (`${A:-fallback}`) still uses the default (fixes #560).
