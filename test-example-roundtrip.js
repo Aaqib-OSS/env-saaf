@@ -13,7 +13,7 @@ const one = (rule, key = 'KEY') => ({ [key]: rule });
 const TYPES = [
   'string', 'number', 'int', 'bigint', 'boolean', 'url', 'file', 'port', 'email', 'json', 'uuid',
   'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'semverRange', 'base64', 'date', 'duration', 'host', 'cron',
-  'array',
+  'timezone', 'array',
 ];
 
 const CASES = [];
@@ -47,6 +47,7 @@ CASES.push(
   ['hex length with bounds', one({ type: 'hex', length: 3, minLength: 2, maxLength: 5 })],
   ['host minLength', one({ type: 'host', minLength: 80 })],
   ['semverRange minLength', one({ type: 'semverRange', minLength: 12 })],
+  ['timezone minLength', one({ type: 'timezone', minLength: 12 })],
   ['array of semverRange', one({ type: 'array', of: 'semverRange' })],
   // pattern subset
   ['pattern', one({ type: 'string', pattern: '^[A-Z]{3}-\\d{2}$' })],

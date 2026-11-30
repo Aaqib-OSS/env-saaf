@@ -3161,6 +3161,42 @@ assert.deepStrictEqual(
   assert.throws(() => validateEnv({ C: { type: 'array', of: 'cron' } }, { C: '0 0 * * *,banana' }), /expected a valid cron expression/);
 }
 
+// Issue #473: 'timezone' type — IANA time zone names, validated at boot.
+// A typo must fail here: Node and most libraries silently fall back to UTC
+// for an unknown zone, so logs and schedules drift with no error anywhere.
+{
+  for (const good of [
+    'UTC', 'Asia/Kolkata', 'America/New_York', 'Europe/London', 'Australia/Sydney',
+    'EST5EDT', 'GMT', 'CET', 'America/Argentina/Buenos_Aires',
+  ]) {
+    assert.strictEqual(validateEnv({ TZ: { type: 'timezone' } }, { TZ: good }).TZ, good);
+  }
+  for (const bad of ['Asia/Kolkatta', 'Mars/Olympus', 'Not/AZone', 'Europe/Londonn']) {
+    assert.throws(() => validateEnv({ TZ: { type: 'timezone' } }, { TZ: bad }), /expected a valid IANA time zone name/);
+  }
+  // Trailing space follows the trim rules: trimmed by default, kept (and
+  // rejected) with trim: false.
+  assert.strictEqual(validateEnv({ TZ: { type: 'timezone' } }, { TZ: 'EST5EDT ' }).TZ, 'EST5EDT');
+  assert.throws(() => validateEnv({ TZ: { type: 'timezone', trim: false } }, { TZ: 'EST5EDT ' }), /expected a valid IANA time zone name/);
+  assert.throws(() => validateEnv({ TZ: { type: 'timezone', required: true } }, {}), EnvSaafError);
+  // The generated example validates against its own schema, and toJsonSchema
+  // emits a plain string (no pattern can enumerate ICU's zone list).
+  const example = generateExample({ TZ: { type: 'timezone', required: true } });
+  assert.ok(example.includes('TZ=UTC'));
+  assert.doesNotThrow(() => validateEnv({ TZ: { type: 'timezone', required: true } }, parseEnvFile(example)));
+  assert.deepStrictEqual(toJsonSchema({ TZ: { type: 'timezone' } }).properties.TZ, { type: 'string' });
+  // A longer example stays a real zone name.
+  const long = generateExample({ TZ: { type: 'timezone', minLength: 12 } });
+  assert.ok(long.includes('TZ=Europe/London'));
+  assert.doesNotThrow(() => validateEnv({ TZ: { type: 'timezone', minLength: 12 } }, parseEnvFile(long)));
+  // Arrays of time zones coerce each item.
+  assert.deepStrictEqual(
+    validateEnv({ TZ: { type: 'array', of: 'timezone' } }, { TZ: 'UTC,Asia/Kolkata' }).TZ,
+    ['UTC', 'Asia/Kolkata'],
+  );
+  assert.throws(() => validateEnv({ TZ: { type: 'array', of: 'timezone' } }, { TZ: 'UTC,Mars/Olympus' }), /expected a valid IANA time zone name/);
+}
+
 // Issue #534: 'semverRange' accepts an npm range and returns it unchanged.
 {
   for (const good of [
@@ -6907,7 +6943,7 @@ assert.deepStrictEqual(
   // valid against the rule — the init -> check loop stays clean. ('file' is
   // excluded: that type checks the path exists on disk, which a placeholder
   // in a fresh repo cannot guarantee.)
-  const scalarTypes = ['string', 'email', 'number', 'int', 'boolean', 'url', 'uuid', 'jwt', 'hex', 'ipv4', 'semver', 'semverRange', 'base64', 'port', 'date', 'duration', 'host', 'json', 'cron'];
+  const scalarTypes = ['string', 'email', 'number', 'int', 'boolean', 'url', 'uuid', 'jwt', 'hex', 'ipv4', 'semver', 'semverRange', 'base64', 'port', 'date', 'duration', 'host', 'json', 'cron', 'timezone'];
   for (const of of scalarTypes) {
     const ex = generateExample({ K: { type: 'array', of } });
     const line = ex.split('\n').find((l) => l.startsWith('K='));

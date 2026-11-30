@@ -9,6 +9,8 @@
 
 - Tests: restored the CLI integration tests lost when #543 was merged — the `print` round-trip suite (#536), the array-syntax and URL-redaction coverage (#505, #529) and the `init --from-example` jwt inference test (#493) — and extended the round-trip suite with the quoting shapes from #559.
 
+- Added: `timezone` type — validates IANA time zone names (`UTC`, `Asia/Kolkata`, `America/New_York`, `Europe/London`, …) and returns the string unchanged, so a typo such as `Asia/Kolkatta` fails at boot instead of silently falling back to UTC. The check probes the name through `Intl.DateTimeFormat`, so it works on Node 16 and later with no `Intl.supportedValuesOf` dependency. `generateExample` suggests `UTC` and grows to a longer real zone name for `minLength`; `toJsonSchema` emits a plain string (fixes #473).
+
 - Fixed: `print --json` serializes `bigint` values (including array items and grouped fields) as decimal strings such as `"9007199254740993"`, instead of exiting 1 with `TypeError: Do not know how to serialize a BigInt`. Masking and non-bigint JSON output are unchanged (fixes #556).
 
 - Fixed: `generateExample` sizes a `hex` example from `length` alone (`{ type: 'hex', length: 64 }` used to get `deadbeef` and fail its own rule), and grows the `jwt` example's signature to a `minLength` longer than the token.

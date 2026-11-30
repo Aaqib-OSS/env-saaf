@@ -91,6 +91,7 @@ const TYPE_EXAMPLES = {
   duration: '500ms, 30s, 15m, 2h, 1d, 1w, 1h30m',
   host: 'db.internal, localhost, 10.0.0.5',
   cron: '0 0 * * *',
+  timezone: 'UTC',
   array: 'a,b,c',
 };
 
@@ -123,7 +124,7 @@ function typeHint(type, candidates) {
 // (`pattern`, `minLength`, `maxLength`) are rejected up front on any other
 // type so they cannot sit silently ignored as dead config (issue #211).
 const STRING_TYPES = new Set([
-  'string', 'email', 'url', 'file', 'uuid', 'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'semverRange', 'base64', 'host', 'cron',
+  'string', 'email', 'url', 'file', 'uuid', 'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'semverRange', 'base64', 'host', 'cron', 'timezone',
 ]);
 const KNOWN_RULE_OPTIONS = new Set([
   'type',
@@ -918,6 +919,21 @@ function cronProblem(value) {
   return null;
 }
 
+// Time zones (issue #473): Node 16 has no Intl.supportedValuesOf, so probe
+// the name through DateTimeFormat instead — it throws a RangeError for
+// unknown zones on every supported version. 'UTC' is always valid and skips
+// the probe. Canonical IANA names (Region/City) and the POSIX-style aliases
+// ICU knows ('EST5EDT', 'CET', 'GMT0') all pass the probe.
+function isTimezone(value) {
+  if (value === 'UTC') return true;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 'string', separator = ',', skipEmpty = false) {
   // trim: false (issue #84) keeps the raw value exactly as provided — for
   // values where the whitespace IS the value (a password with a significant
@@ -1160,6 +1176,16 @@ function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 
       const problem = cronProblem(s);
       if (problem !== null) {
         throw new Error(`${key}: expected a valid cron expression (e.g. ${TYPE_EXAMPLES.cron}), got "${shown}"; ${problem}`);
+      }
+      return s;
+    }
+    case 'timezone': {
+      // An IANA time zone name (issue #473). The value is returned unchanged,
+      // so logs and schedules use exactly what was set — a typo such as
+      // 'Asia/Kolkatta' must fail here instead of silently falling back to UTC.
+      const s = String(v);
+      if (!isTimezone(s)) {
+        throw new Error(`${key}: expected a valid IANA time zone name (e.g. ${TYPE_EXAMPLES.timezone}), got "${shown}"`);
       }
       return s;
     }
@@ -3119,6 +3145,7 @@ const ARRAY_ITEM_EXAMPLES = {
   duration: ['500ms', '30s', '15m'],
   host: ['localhost', 'db.internal', '10.0.0.5'],
   cron: ['0 0 * * *', '30 9 * * MON-FRI', '0 0 1 * *'],
+  timezone: ['UTC', 'Asia/Kolkata', 'America/New_York'],
   json: ['{"a":1}', '{"b":2}', '{"c":3}'],
   file: ['./a.json', './b.json', './c.json'],
 };
@@ -3334,6 +3361,14 @@ function boundedStringPlaceholder(type, example, rule, limit) {
       // build metadata ('^1.0.0+x…').
       return length > 7 ? `${example}+`.padEnd(length, 'x')
         : ['*', '^1', '1.0', '~1.0', '1.0.0', example, '>=1.0.0'][length - 1] ?? example;
+    case 'timezone':
+      // A longer example must stay a real zone name: pick the shortest known
+      // name that reaches the target length (UTC is 3, Europe/London 13,
+      // America/New_York 16, America/Los_Angeles 19, Pacific/Port_Moresby 20,
+      // America/Argentina/Buenos_Aires 30). Nothing longer is offered.
+      return ['UTC', 'Europe/London', 'America/New_York', 'America/Los_Angeles',
+        'Pacific/Port_Moresby', 'America/Argentina/Buenos_Aires']
+        .find((zone) => zone.length >= length && zone.length <= max) ?? example;
     case 'file':
       if (length > example.length) return resizeExample('./config', length - 5) + '.json';
       return length > 2 ? `./${resizeExample('config', length - 2)}` : 'config'.slice(0, length);
@@ -3388,7 +3423,7 @@ function scalarPlaceholder(rule, stringGrowth) {
     : type === 'jwt' ? TYPE_EXAMPLES.jwt
     : type === 'number' ? '3.14' : type === 'int' ? '42' : type === 'bigint' ? '9007199254740993' : type === 'boolean' ? 'true'
     : type === 'json' ? '{"key":"value"}' : type === 'base64' ? 'aGVsbG8=' : type === 'hex' ? 'deadbeef'
-    : type === 'cron' ? '0 0 * * *'
+    : type === 'cron' ? '0 0 * * *' : type === 'timezone' ? 'UTC'
     : 'your_value_here';
   // Issue #476: a hex `length` alone also bounds the example; it used to be
   // applied only next to minLength / maxLength, so { length: 64 } got 'deadbeef'.
@@ -3762,6 +3797,9 @@ function jsonSchemaForScalar(type, protocols) {
     // Issue #472: a faithful pattern for cron is impractical, so the type is
     // a plain string here; the real validation lives in `validateEnv`.
     case 'cron': return { type: 'string' };
+    // Issue #473: the same for a time zone name — the list of valid names
+    // comes from ICU, so no pattern can enumerate it.
+    case 'timezone': return { type: 'string' };
     // Issue #534: the same for a version range: `||` unions, hyphen ranges and
     // x-ranges make a faithful pattern impractical.
     case 'semverRange': return { type: 'string' };
