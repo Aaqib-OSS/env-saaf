@@ -2305,7 +2305,11 @@ function expandEnvValues(raw, quoteOf, lineOf, sourceOf) {
       // While the line that sets `self` is being resolved, its own value is
       // not set yet (#185): with any parameter-expansion operator present, the
       // reference treats `self` as unset instead of re-reading the unresolved
-      // raw text. Without an operator the raw text is read, as before.
+      // raw text. Without an operator a plain self-reference is a one-key
+      // cycle (#560): re-reading the raw text would re-expand it on every
+      // round and amplify any surrounding text (`${A}-x` became
+      // `${A}-x-x-x-x-x-x`), so — like the two-key cycle, which the round
+      // budget leaves unresolved — it stays literal instead.
       const value = name === self && operator ? undefined
         : Object.prototype.hasOwnProperty.call(raw, name)
           ? raw[name].split(ESC).join(PH)
@@ -2313,7 +2317,9 @@ function expandEnvValues(raw, quoteOf, lineOf, sourceOf) {
       const operand = text.slice(start, end);
       let replacement;
       if (!operator) {
-        replacement = value ?? '';
+        // A plain self-reference stays literal (#560); anything else expands
+        // from the file value, then process.env, and is empty when unset.
+        replacement = name === self ? text.slice(match.index, end + 1) : (value ?? '');
       } else {
         const colon = operator[0] === ':';
         const missing = value === undefined || (colon && expandValue(value, remaining, self) === '');
