@@ -1,4 +1,4 @@
-export type EnvScalarType = 'string' | 'number' | 'int' | 'integer' | 'bigint' | 'boolean' | 'url' | 'port' | 'email' | 'json' | 'uuid' | 'jwt' | 'hex' | 'ipv4' | 'ipv6' | 'semver' | 'semverRange' | 'base64' | 'date' | 'file' | 'duration' | 'host' | 'cron';
+export type EnvScalarType = 'string' | 'number' | 'int' | 'integer' | 'bigint' | 'boolean' | 'url' | 'port' | 'email' | 'json' | 'uuid' | 'jwt' | 'hex' | 'ipv4' | 'ipv6' | 'semver' | 'semverRange' | 'base64' | 'date' | 'file' | 'duration' | 'host' | 'cron' | 'timezone';
 export type EnvType = EnvScalarType | 'array';
 
 export type RequiredIfCondition =
