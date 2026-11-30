@@ -1566,7 +1566,7 @@ assert.ok(!ex.includes('sk_live'));
   // a directory passed as path reports the path, not a raw EISDIR
   assert.throws(
     () => loadEnv(schema, { path: dir, env: {} }),
-    (e) => e.code === undefined && e.message.includes(`cannot read .env file at ${dir}`)
+    { message: `env-saaf: cannot read .env file at ${dir}: EISDIR: expected a file, found a directory` }
   );
   // the same applies to every entry of a paths: [...] list
   assert.throws(

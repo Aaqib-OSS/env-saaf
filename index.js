@@ -2013,7 +2013,9 @@ function* loadEnvSteps(schema, options) {
       // a directory (EISDIR), permission denied (EACCES/EPERM) — names the
       // path instead of escaping as a raw Node error (issue #157).
       if (e.code !== 'ENOENT') {
-        throw new Error(`env-saaf: cannot read .env file at ${filePath}: ${e.message}`);
+        // Node can include the directory path in the async EISDIR message only.
+        const detail = e.code === 'EISDIR' ? 'EISDIR: expected a file, found a directory' : e.message;
+        throw new Error(`env-saaf: cannot read .env file at ${filePath}: ${detail}`);
       }
       if (explicitSinglePath !== undefined) {
         throw new Error(`env-saaf: .env file not found: ${filePath}`);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: `loadEnv` and `loadEnvAsync` now report the same clear error when given a directory, including on Node 26.
 - Added: `init --from-env` infers a schema from an existing local environment file and generates a matching `.env.example` without copying any source values (fixes #535).
 - Fixed: `print` text output now double-quotes values that need quoting to survive `parseEnvFile` — values with a newline, leading/trailing whitespace, a double quote, a leading `#` or ` #` — so piping `print` output back into a `.env` file returns the same values instead of throwing `line 2: expected KEY=VALUE` or silently changing them. Newlines are escaped as `\n`, so output stays one line per key; plain values and JSON values are unchanged (fixes #559).
 
