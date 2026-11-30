@@ -72,7 +72,42 @@ try {
     assert.strictEqual(r.status, 0, `clean check should exit 0, got ${r.status}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /all clean/);
   }
+  // --- check: inline validateEnv/loadEnv schemas count as env usage (issue #438)
+  {
+    const dir = mkProject({
+      'src/app.js': `
+        validateEnv({
+          PORT: {},
+          DATABASE_URL: {}
+        });
 
+        loadEnv({
+          HOST: {},
+          API_KEY: {}
+        });
+
+        const mode = process.env.NODE_ENV;
+      `,
+      '.env.example': `
+        PORT=
+        DATABASE_URL=
+        HOST=
+        API_KEY=
+        NODE_ENV=
+      `,
+    });
+
+    const r = run(['check', dir], dir);
+
+    assert.strictEqual(
+      r.status,
+      0,
+      `inline schemas should count as env usage: ${r.stdout}${r.stderr}`
+    );
+
+    assert.match(r.stdout, /all clean/);
+    assert.ok(!/UNUSED/.test(r.stdout), `no UNUSED warnings: ${r.stdout}`);
+  }
   // --- check: code reads a key the example does not document -> exit 1, MISSING on stdout
   {
     const dir = mkProject({ 'src/app.js': 'console.log(process.env.SECRET_TOKEN);\n', '.env.example': 'PORT=\n' });

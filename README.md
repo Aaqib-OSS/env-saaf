@@ -1030,6 +1030,8 @@ When a real `.env` sits next to the template, `check` also compares their keys: 
 
 The scanner finds dot access and static bracket keys through simple local aliases declared with `const`, `let` or `var`, such as `const env = process.env; env.PORT`. This also works with `import.meta.env`. The text scanner tracks reads after declaration. Reassignment, shadowing, alias chains and destructuring through an alias are outside its scope.
 
+The scanner also treats top-level keys in inline object-literal schemas passed as the first argument to `validateEnv({...})` or `loadEnv({...})` as environment variable usage. Schemas passed through variables or required from files are not inspected.
+
 Both `scan` and `check` also accept a path to a single readable code file (such as `npx env-saaf scan src/server.js` or `npx env-saaf check src/server.js`), applying the same code-extension filter and comment/literal masking without scanning sibling files; `scan --json` reports `locations` using the file path as given.
 
 #### Exit codes

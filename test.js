@@ -8388,6 +8388,75 @@ for (const head of ['process.env', 'import.meta.env']) {
 
 assert.deepStrictEqual(scanCode("const env = process.env; env['DB.PORT']; env[`MY-KEY`];"), ['DB.PORT', 'MY-KEY']);
 
+// Issue #438: scanCode — keys from inline validateEnv/loadEnv schemas.
+{
+  // Basic schema keys.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {}, DATABASE_URL: {} });'),
+    ['DATABASE_URL', 'PORT']
+  );
+
+  assert.deepStrictEqual(
+    scanCode('loadEnv({ HOST: {}, API_KEY: {} });'),
+    ['API_KEY', 'HOST']
+  );
+
+  // Only top-level keys should be collected.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: { nested: { SECRET: {} } } });'),
+    ['PORT']
+  );
+
+  // Quoted keys.
+  assert.deepStrictEqual(
+    scanCode(`validateEnv({ "PORT": {}, 'DATABASE_URL': {} });`),
+    ['DATABASE_URL', 'PORT']
+  );
+
+  // Comments and strings must not produce false positives.
+  assert.deepStrictEqual(
+    scanCode('// validateEnv({ FAKE: {} })\nvalidateEnv({ REAL: {} });'),
+    ['REAL']
+  );
+
+  assert.deepStrictEqual(
+    scanCode('const text = "loadEnv({ FAKE: {} })"; loadEnv({ REAL: {} });'),
+    ['REAL']
+  );
+
+  // Non-literal arguments must be ignored.
+  assert.deepStrictEqual(
+    scanCode('validateEnv(schema); loadEnv(require("./schema"));'),
+    []
+  );
+
+  // Only the first argument is treated as the schema.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {} }, { SECOND_ARG: {} });'),
+    ['PORT']
+  );
+
+  // scanCodeLocations must preserve the original key positions.
+  {
+    const result = scanCodeLocations(
+      'validateEnv({\n  PORT: {},\n  DATABASE_URL: {}\n});'
+    );
+
+  assert.deepStrictEqual(
+    result.vars,
+    ['DATABASE_URL', 'PORT']
+    );
+
+  assert.strictEqual(result.locations.PORT[0].line, 2);
+  assert.strictEqual(result.locations.DATABASE_URL[0].line, 3);
+  }
+
+  // Multiple calls.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {} }); loadEnv({ HOST: {}, API_KEY: {} });'),
+    ['API_KEY', 'HOST', 'PORT']
+  );
+}
 // Issue #465: JSON Schema preserves each unordered conflict exactly once.
 {
   for (const schema of [

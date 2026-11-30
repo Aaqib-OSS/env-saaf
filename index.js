@@ -2681,6 +2681,92 @@ function collectEnvReads(text) {
     }
   }
   const codeView = code.split(MASKED).join(' ');
+  // Issue #438: collect environment keys declared directly in
+  // validateEnv({...}) and loadEnv({...}) schema object literals.
+  const schemaCalls = /\b(?:validateEnv|loadEnv)\s*\(/g;
+
+  for (const m of codeView.matchAll(schemaCalls)) {
+    let openBrace = m.index + m[0].length;
+
+    while (/\s/.test(codeView[openBrace] || '')) openBrace++;
+
+    // Only inspect a literal object as the first argument.
+    // Variables, function calls and require() are intentionally skipped.
+    if (codeView[openBrace] !== '{') continue;
+
+    const closeBrace = findMatchingBrace(codeView, openBrace);
+    if (closeBrace === -1) continue;
+
+    let memberStart = openBrace + 1;
+    let braces = 0;
+    let brackets = 0;
+    let parens = 0;
+
+      const collectMember = (start, end) => {
+      let keyStart = start;
+
+      while (keyStart < end && /\s/.test(codeView[keyStart])) {
+        keyStart++;
+      }
+
+      // Quoted keys must be read from the original source,
+      // because codeView masks string literals.
+      const original = src.slice(start, end);
+      const quoted = /^\s*(['"])([A-Za-z_][A-Za-z0-9_.-]*)\1\s*:/.exec(original);
+
+      if (quoted) {
+        add(quoted[2], start + original.indexOf(quoted[2]));
+        return;
+      }
+
+      // Regular identifier keys.
+      const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(
+        codeView.slice(keyStart, end)
+      );
+
+      if (!match) return;
+
+      const key = match[0];
+      const keyEnd = keyStart + key.length;
+
+      let colon = keyEnd;
+
+      while (colon < end && /\s/.test(codeView[colon])) {
+        colon++;
+      }
+
+      // Only accept object properties, not shorthand or spread properties.
+      if (codeView[colon] !== ':') return;
+
+      add(key, keyStart);
+    };
+
+    for (let i = openBrace + 1; i <= closeBrace; i++) {
+      const c = codeView[i];
+
+      if (c === '{') braces++;
+      else if (c === '}') {
+        if (braces === 0) {
+          collectMember(memberStart, i);
+          break;
+        }
+        braces--;
+      } else if (c === '[') brackets++;
+      else if (c === ']') brackets--;
+      else if (c === '(') parens++;
+      else if (c === ')') parens--;
+
+      if (
+        c === ',' &&
+        braces === 0 &&
+        brackets === 0 &&
+        parens === 0
+      ) {
+        collectMember(memberStart, i);
+        memberStart = i + 1;
+      }
+    }
+  }
   // `=\s*` already bounds `process` on the left here; only the `global.` /
   // `globalThis.` prefix is new (issue #455), and only in front of `process.env`.
   const destructure = /(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:(?:globalThis\.|global\.)?process\.env|import\.meta\.env|(?:globalThis\.|global\.)?Bun\.env)/g;
