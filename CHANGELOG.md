@@ -6,6 +6,8 @@
 
 - Added: `integer` is an alias for `int`, including for array items. Unknown rule types can suggest a nearby valid type (#546).
 - Fixed: `loadEnv` and `loadEnvAsync` now report the same clear error when given a directory, including on Node 26.
+- Fixed: a plain self-reference without a fallback (`A=${A}-x`) stays literal instead of re-expanding the raw value on every round and amplifying the surrounding text into `${A}-x-x-x-x-x-x`. It is treated as a one-key cycle, like the two-key cycle `A=${B}, B=${A}`; a self-reference with a default (`${A:-fallback}`) still uses the default (fixes #560).
+
 - Added: `init --from-env` infers a schema from an existing local environment file and generates a matching `.env.example` without copying any source values (fixes #535).
 - Fixed: `print` text output now double-quotes values that need quoting to survive `parseEnvFile` — values with a newline, leading/trailing whitespace, a double quote, a leading `#` or ` #` — so piping `print` output back into a `.env` file returns the same values instead of throwing `line 2: expected KEY=VALUE` or silently changing them. Newlines are escaped as `\n`, so output stays one line per key; plain values and JSON values are unchanged (fixes #559).
 
