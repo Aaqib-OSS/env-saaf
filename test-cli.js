@@ -14,6 +14,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { parseEnvFile, validateEnv } = require('./index');
 
 const CLI = path.join(__dirname, 'cli.js');
 
@@ -274,6 +275,345 @@ try {
     const after = run(['check', dir, '--version'], dir);
     assert.strictEqual(after.status, 0);
     assert.match(after.stdout, /^env-saaf /);
+  }
+
+  // --- init --from-example infers 'jwt' for JWT-shaped values (issue #493) ---
+  {
+    const dir = mkProject({
+      '.env.example': [
+        'AUTH_TOKEN=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+        'DATABASE_URL=postgres://app:changeme@db:5432/appdb',
+        'PORT=3000',
+        '',
+      ].join('\n'),
+    });
+    const init = run(['init', dir, '--from-example'], dir);
+    assert.strictEqual(init.status, 0, init.stderr);
+    const schema = fs.readFileSync(path.join(dir, 'env.schema.js'), 'utf8');
+    assert.match(schema, /AUTH_TOKEN:\s*\{\s*type:\s*'jwt'\s*\}/);
+    assert.match(schema, /DATABASE_URL:\s*\{\s*type:\s*'url'\s*\}/);
+    assert.match(schema, /PORT:\s*\{\s*type:\s*'port'\s*\}/);
+    // The generated schema validates the example's own sample values — but the
+    // JWT sample itself is flagged as a likely real secret (#416), so check
+    // asks for a placeholder instead of passing: the sample must not be
+    // committed as-is.
+    const check = run(['check', dir, '--file', '.env.example', '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(check.status, 1, check.stdout + check.stderr);
+    assert.match(check.stdout, /SECRET in \.env\.example: AUTH_TOKEN/);
+    // A truncated token stays 'string' — inference never invents a jwt rule.
+    const dir2 = mkProject({
+      '.env.example': 'BROKEN_TOKEN=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0\n',
+    });
+    const init2 = run(['init', dir2, '--from-example'], dir2);
+    assert.strictEqual(init2.status, 0, init2.stderr);
+    const schema2 = fs.readFileSync(path.join(dir2, 'env.schema.js'), 'utf8');
+    assert.match(schema2, /BROKEN_TOKEN:\s*\{\s*type:\s*'string'\s*\}/);
+  }
+
+  // --- print redacts passwords embedded in credential URLs --------------------
+{
+  const dir = mkProject({
+    '.env': [
+  'DATABASE_URL=postgres://user:supersecret@localhost:5432/mydb',
+  'API_URL=https://example.com/api',
+  'PORT=3000',
+].join('\n') + '\n',
+    'env.schema.js': `
+      module.exports = {
+  DATABASE_URL: { type: 'url', required: true },
+  API_URL: { type: 'url', required: true },
+  PORT: { type: 'port', required: true }
+};
+    `,
+  });
+
+  const text = run(['print', '.', '--schema', 'env.schema.js'], dir);
+  assert.strictEqual(text.status, 0);
+  assert.match(
+    text.stdout,
+    /DATABASE_URL=postgres:\/\/user:\*\*\*@localhost:5432\/mydb/,
+    `password should be redacted in text output:\n${text.stdout}`
+  );
+  assert.ok(!text.stdout.includes('supersecret'));
+
+  const json = run(['print', '.', '--schema', 'env.schema.js', '--json'], dir);
+  assert.strictEqual(json.status, 0);
+
+  const parsed = JSON.parse(json.stdout);
+  assert.strictEqual(
+    parsed.DATABASE_URL,
+    'postgres://user:***@localhost:5432/mydb'
+  );
+  assert.ok(!json.stdout.includes('supersecret'));
+    const revealed = run(
+    ['print', '.', '--schema', 'env.schema.js', '--reveal'],
+    dir
+  );
+  assert.strictEqual(revealed.status, 0);
+  assert.match(
+    revealed.stdout,
+    /DATABASE_URL=postgres:\/\/user:supersecret@localhost:5432\/mydb/
+  );
+}
+
+  // --- print: passwords in array-of-URL values are redacted (issue #505) ------
+  {
+    const dir = mkProject({
+      'env.schema.js': [
+        'module.exports = {',
+        "  DATABASE_URL: { type: 'url', required: true },",
+        "  REPLICAS: { type: 'array', of: 'url', required: true },",
+        "  NAME: { type: 'string', required: true },",
+        '};',
+        '',
+      ].join('\n'),
+      '.env': [
+        'DATABASE_URL=postgres://user:pass@localhost:5432/mydb',
+        'REPLICAS=mysql://ro:pw1@db1:3306/app,mysql://ro:pw2@db2:3306/app',
+        'NAME=a:b@c',
+        '',
+      ].join('\n'),
+    });
+    const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(text.status, 0, text.stderr);
+    assert.match(text.stdout, /^DATABASE_URL=postgres:\/\/user:\*\*\*@localhost:5432\/mydb$/m);
+    assert.match(text.stdout, /^REPLICAS=mysql:\/\/ro:\*\*\*@db1:3306\/app,mysql:\/\/ro:\*\*\*@db2:3306\/app$/m);
+    // No password: the URL prints exactly as before, as does a non-URL value.
+    assert.match(text.stdout, /^NAME=a:b@c$/m);
+    for (const secret of ['pass@', 'pw1', 'pw2']) {
+      assert.ok(!text.stdout.includes(secret), `text output leaks ${secret}`);
+    }
+
+    const json = run(['print', dir, '--schema', 'env.schema.js', '--json'], dir);
+    assert.strictEqual(json.status, 0, json.stderr);
+    const values = JSON.parse(json.stdout);
+    assert.strictEqual(values.DATABASE_URL, 'postgres://user:***@localhost:5432/mydb');
+    assert.deepStrictEqual(values.REPLICAS, ['mysql://ro:***@db1:3306/app', 'mysql://ro:***@db2:3306/app']);
+    assert.strictEqual(values.NAME, 'a:b@c');
+
+    // --reveal still prints the real values.
+    const revealed = run(['print', dir, '--schema', 'env.schema.js', '--json', '--reveal'], dir);
+    assert.strictEqual(JSON.parse(revealed.stdout).REPLICAS[0], 'mysql://ro:pw1@db1:3306/app');
+    const revealedText = run(['print', dir, '--schema', 'env.schema.js', '--reveal'], dir);
+    assert.strictEqual(revealedText.status, 0, revealedText.stderr);
+    assert.match(revealedText.stdout, /^REPLICAS=mysql:\/\/ro:pw1@db1:3306\/app,mysql:\/\/ro:pw2@db2:3306\/app$/m);
+  }
+
+  // --- print: array rules use env syntax; JSON values keep JSON syntax (#529) ---
+  {
+    const input = [
+      'NAMES=alpha,beta', 'COUNTS=1,2', 'FLAGS=true,false',
+      'DATES=2026-01-01,2026-02-01', 'DELAYS=1s,2m',
+      'DATA={"n":1}|false|"word"|[2]|null',
+      'APP_CACHE_NODES=alpha,beta|gamma',
+      'PAYLOAD=[1,"two"]', 'CONFIG={"ok":true}',
+      'WHEN=2026-03-01', 'ENABLED=false', 'PORT=3000', 'NAME=demo', '',
+    ].join('\n');
+    const dir = mkProject({
+      '.env': input,
+      'env.schema.js': `module.exports = {
+        NAMES: { type: 'array' },
+        COUNTS: { type: 'array', of: 'int' },
+        FLAGS: { type: 'array', of: 'boolean' },
+        DATES: { type: 'array', of: 'date' },
+        DELAYS: { type: 'array', of: 'duration' },
+        DATA: { type: 'array', of: 'json', separator: '|' },
+        APP: { prefix: 'APP_', schema: {
+          CACHE: { prefix: 'CACHE_', schema: {
+            NODES: { type: 'array', separator: '|' },
+          } },
+        } },
+        SINGLE: { type: 'array', default: ['one'] },
+        EMPTY: { type: 'array', default: [] },
+        PAYLOAD: { type: 'json' }, CONFIG: { type: 'json' },
+        WHEN: { type: 'date' }, ENABLED: { type: 'boolean' },
+        PORT: { type: 'port' }, NAME: { type: 'string' },
+      };\n`,
+    });
+    const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(text.status, 0, text.stderr);
+    assert.strictEqual(text.stdout, [
+      'NAMES=alpha,beta', 'COUNTS=1,2', 'FLAGS=true,false',
+      'DATES=2026-01-01T00:00:00.000Z,2026-02-01T00:00:00.000Z',
+      'DELAYS=1000,120000', 'DATA={"n":1}|false|"word"|[2]|null',
+      'APP_CACHE_NODES=alpha,beta|gamma', 'SINGLE=one', 'EMPTY=',
+      'PAYLOAD=[1,"two"]', 'CONFIG={"ok":true}',
+      'WHEN=2026-03-01T00:00:00.000Z', 'ENABLED=false', 'PORT=3000', 'NAME=demo', '',
+    ].join('\n'));
+    const schema = require(path.join(dir, 'env.schema.js'));
+    const expected = validateEnv(schema, parseEnvFile(input));
+    assert.deepStrictEqual(validateEnv(schema, parseEnvFile(text.stdout)), expected);
+    const json = run(['print', dir, '--schema', 'env.schema.js', '--json'], dir);
+    assert.strictEqual(json.status, 0, json.stderr);
+    assert.deepStrictEqual(JSON.parse(json.stdout), JSON.parse(JSON.stringify(expected)));
+  }
+
+  // --- print: whole-array redaction stays intact in either format (#529) ---
+  {
+    const dir = mkProject({
+      '.env': 'HIDDEN=alpha,beta\nAPI_KEY=12,34\n',
+      'env.schema.js': `module.exports = {
+        HIDDEN: { type: 'array', sensitive: true },
+        API_KEY: { type: 'array', of: 'int' },
+      };\n`,
+    });
+    const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(text.status, 0, text.stderr);
+    assert.strictEqual(text.stdout, 'HIDDEN=[REDACTED]\nAPI_KEY=[REDACTED]\n');
+    const json = run(['print', dir, '--schema', 'env.schema.js', '--json'], dir);
+    assert.strictEqual(json.status, 0, json.stderr);
+    assert.deepStrictEqual(JSON.parse(json.stdout), { HIDDEN: '[REDACTED]', API_KEY: '[REDACTED]' });
+    const revealed = run(['print', dir, '--schema', 'env.schema.js', '--reveal'], dir);
+    assert.strictEqual(revealed.status, 0, revealed.stderr);
+    assert.strictEqual(revealed.stdout, 'HIDDEN=alpha,beta\nAPI_KEY=12,34\n');
+  }
+
+  // --- print: bigint items and separator-containing defaults stay literal (#529) ---
+  {
+    const dir = mkProject({
+      '.env': '',
+      'env.schema.js': `module.exports = {
+        IDS: { type: 'array', of: 'bigint', default: [9007199254740993n, -9007199254740993n] },
+        VALUES: { type: 'array', default: ['a,b', 'c'] },
+      };\n`,
+    });
+    const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(text.status, 0, text.stderr);
+    // Escaping items that contain the separator is deferred to #468.
+    assert.strictEqual(text.stdout, 'IDS=9007199254740993,-9007199254740993\nVALUES=a,b,c\n');
+  }
+
+  // --- print text output round-trips through parseEnvFile + validateEnv (#536)
+  // Unquoted values containing " #" are out of scope: parseEnvFile treats that
+  // as an inline comment (dotenv behaviour), so such values must be quoted by
+  // the user. This suite does not change the parser.
+  {
+    const envInput = [
+      'NAME=hello world',
+      'DATABASE_URL=postgres://user:supersecret@localhost:5432/mydb',
+      'WHEN=2026-03-01',
+      'CONFIG={"ok":true,"n":1}',
+      'ORDER_ID=9007199254740993',
+      'TAGS=alpha|beta|gamma',
+      'APP_CACHE_NODES=one,two',
+      'SECRET_TOKEN=supersecret',
+      'HIDDEN=alpha,beta',
+      '',
+    ].join('\n');
+    const dir = mkProject({
+      '.env': envInput,
+      'env.schema.js': `module.exports = {
+        NAME: { type: 'string' },
+        DATABASE_URL: { type: 'url' },
+        WHEN: { type: 'date' },
+        CONFIG: { type: 'json' },
+        ORDER_ID: { type: 'bigint' },
+        TAGS: { type: 'array', separator: '|' },
+        APP: { prefix: 'APP_', schema: {
+          CACHE: { prefix: 'CACHE_', schema: {
+            NODES: { type: 'array' },
+          } },
+        } },
+        TITLE: { type: 'string', default: 'from default' },
+        SECRET_TOKEN: { type: 'string', sensitive: true },
+        HIDDEN: { type: 'array', sensitive: true },
+      };\n`,
+    });
+    const textOut = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(textOut.status, 0, textOut.stderr);
+    assert.ok(!textOut.stdout.includes('supersecret'), 'masked print must not leak the secret');
+    assert.match(textOut.stdout, /^DATABASE_URL=postgres:\/\/user:\*\*\*@localhost:5432\/mydb$/m);
+    assert.match(textOut.stdout, /^HIDDEN=\[REDACTED\]$/m);
+    assert.match(textOut.stdout, /^TITLE=from default$/m);
+
+    const schema = require(path.join(dir, 'env.schema.js'));
+    const parsed = parseEnvFile(textOut.stdout);
+    // Masked values stay masked in the parsed file, never as the real value.
+    assert.strictEqual(parsed.SECRET_TOKEN.includes('supersecret'), false);
+    assert.notStrictEqual(parsed.SECRET_TOKEN, 'supersecret');
+    assert.strictEqual(parsed.HIDDEN, '[REDACTED]');
+    assert.ok(!String(parsed.HIDDEN).includes('alpha'));
+
+    const unmaskedSchema = {
+      NAME: schema.NAME,
+      DATABASE_URL: schema.DATABASE_URL,
+      WHEN: schema.WHEN,
+      CONFIG: schema.CONFIG,
+      ORDER_ID: schema.ORDER_ID,
+      TAGS: schema.TAGS,
+      APP: schema.APP,
+      TITLE: schema.TITLE,
+    };
+    const unmaskedInput = [
+      'NAME=hello world',
+      'DATABASE_URL=https://example.com/api',
+      'WHEN=2026-03-01',
+      'CONFIG={"ok":true,"n":1}',
+      'ORDER_ID=9007199254740993',
+      'TAGS=alpha|beta|gamma',
+      'APP_CACHE_NODES=one,two',
+      '',
+    ].join('\n');
+    const unmaskedDir = mkProject({
+      '.env': unmaskedInput,
+      'env.schema.js': 'module.exports = ' + JSON.stringify(unmaskedSchema) + ';\n',
+    });
+    // Recreate the nested schema in JS (JSON.stringify drops nothing here; APP is plain objects)
+    fs.writeFileSync(path.join(unmaskedDir, 'env.schema.js'), `module.exports = {
+      NAME: { type: 'string' },
+      DATABASE_URL: { type: 'url' },
+      WHEN: { type: 'date' },
+      CONFIG: { type: 'json' },
+      ORDER_ID: { type: 'bigint' },
+      TAGS: { type: 'array', separator: '|' },
+      APP: { prefix: 'APP_', schema: {
+        CACHE: { prefix: 'CACHE_', schema: {
+          NODES: { type: 'array' },
+        } },
+      } },
+      TITLE: { type: 'string', default: 'from default' },
+    };\n`);
+    const unmaskedPrint = run(['print', unmaskedDir, '--schema', 'env.schema.js'], unmaskedDir);
+    assert.strictEqual(unmaskedPrint.status, 0, unmaskedPrint.stderr);
+    const unmaskedLoaded = require(path.join(unmaskedDir, 'env.schema.js'));
+    const expected = validateEnv(unmaskedLoaded, parseEnvFile(unmaskedInput));
+    assert.deepStrictEqual(validateEnv(unmaskedLoaded, parseEnvFile(unmaskedPrint.stdout)), expected);
+
+    // A deliberately broken print format fails the round-trip: dates must stay ISO.
+    const broken = unmaskedPrint.stdout.replace('WHEN=2026-03-01T00:00:00.000Z', 'WHEN=not-a-date');
+    assert.throws(
+      () => validateEnv(unmaskedLoaded, parseEnvFile(broken)),
+      /WHEN/,
+    );
+  }
+
+  // --- print quotes values that need quoting so text output round-trips (#559)
+  // A newline, leading/trailing spaces, a double quote or ' #' in a value
+  // used to be printed bare, so the output could not be parsed back (the
+  // newline case threw `line 2: expected KEY=VALUE`; the rest silently
+  // changed the value). print now double-quotes those values; plain values
+  // are unchanged, and JSON values keep their JSON syntax.
+  {
+    const dir = mkProject({
+      '.env': 'MULTI="line1\nline2"\nPADDED="  spaced  "\nQUOTED=\'say "hi"\'\nHASHED="has #hash"\nPLAIN=plain\n',
+      'env.schema.js': `module.exports = {
+        MULTI: { type: 'string' },
+        PADDED: { type: 'string', trim: false },
+        QUOTED: { type: 'string' },
+        HASHED: { type: 'string' },
+        PLAIN: { type: 'string' },
+      };\n`,
+    });
+    const textOut = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(textOut.status, 0, textOut.stderr);
+    assert.match(textOut.stdout, /^MULTI="line1\\nline2"$/m);
+    assert.match(textOut.stdout, /^PADDED="  spaced  "$/m);
+    assert.match(textOut.stdout, /^QUOTED="say \\"hi\\""$/m);
+    assert.match(textOut.stdout, /^HASHED="has #hash"$/m);
+    assert.match(textOut.stdout, /^PLAIN=plain$/m);
+    const schema = require(path.join(dir, 'env.schema.js'));
+    const expected = validateEnv(schema, parseEnvFile(fs.readFileSync(path.join(dir, '.env'), 'utf8')));
+    assert.deepStrictEqual(validateEnv(schema, parseEnvFile(textOut.stdout)), expected);
   }
 
   // --- unknown command prints usage and exits 2 -------------------------------
