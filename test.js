@@ -2343,6 +2343,15 @@ assert.deepStrictEqual(
 assert.deepStrictEqual(
   parseEnvFile('A=${B}\nB=${A}\n'),
   { A: '${A}', B: '${B}' });
+// Issue #560: a plain self-reference with surrounding text is a one-key
+// cycle and stays literal, like the cycle above — it must not re-expand the
+// raw value on every round and amplify the surrounding text.
+assert.deepStrictEqual(
+  parseEnvFile('A=${A}-x\n'),
+  { A: '${A}-x' });
+assert.deepStrictEqual(
+  parseEnvFile('A=pre-${A}-post\n'),
+  { A: 'pre-${A}-post' });
 // the self-reference is unset at nesting depth too: it sits inside another
 // key's default, reached while A's own line is being resolved
 assert.deepStrictEqual(
