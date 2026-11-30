@@ -10,6 +10,8 @@
 
 - Fixed: `scanDir` and `scanDirLocations` throw `env-saaf: cannot read directory at <path>: <reason>` for a root they cannot read (missing, a file, permission denied) instead of returning `[]` or a raw Node error; an unreadable or vanished folder below the root is skipped like a broken link (fixes #553).
 
+- Added: `semverRange` type — validates npm-style version ranges (`^1.2.3`, `~1.2.3` and `~>1.2.3`, comparators such as `>=1.2.0 <2.0.0`, hyphen ranges, x-ranges and `||` unions) with a built-in grammar and no dependency, and returns the string unchanged. An empty side of `||` is rejected on purpose: node-semver reads it as `*`, which would accept every version. `generateExample` suggests `^1.0.0` and `toJsonSchema` emits a plain string. The example round-trip suite now also reads mixed-case type names from the README table (fixes #534).
+
 ## 1.9.0 — 2026-11-29
 
 - Added: `cron` type — validates five-field schedule expressions (`minute hour day-of-month month day-of-week`) with `*`, ranges, lists, steps and month/day-of-week names, plus the `@yearly` / `@monthly` / `@weekly` / `@daily` / `@hourly` macros. A bad expression is rejected with an error naming the offending field, so a typo'd schedule fails at boot instead of silently never running. The value is returned unchanged; `generateExample` suggests `0 0 * * *` and `toJsonSchema` emits a plain string (fixes #472).

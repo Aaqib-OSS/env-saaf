@@ -12,7 +12,8 @@ const one = (rule, key = 'KEY') => ({ [key]: rule });
 
 const TYPES = [
   'string', 'number', 'int', 'bigint', 'boolean', 'url', 'file', 'port', 'email', 'json', 'uuid',
-  'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'base64', 'date', 'duration', 'host', 'cron', 'array',
+  'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'semverRange', 'base64', 'date', 'duration', 'host', 'cron',
+  'array',
 ];
 
 const CASES = [];
@@ -45,6 +46,8 @@ CASES.push(
   ['hex length', one({ type: 'hex', length: 64 })],
   ['hex length with bounds', one({ type: 'hex', length: 3, minLength: 2, maxLength: 5 })],
   ['host minLength', one({ type: 'host', minLength: 80 })],
+  ['semverRange minLength', one({ type: 'semverRange', minLength: 12 })],
+  ['array of semverRange', one({ type: 'array', of: 'semverRange' })],
   // pattern subset
   ['pattern', one({ type: 'string', pattern: '^[A-Z]{3}-\\d{2}$' })],
   ['secret-named pattern', one({ type: 'string', pattern: '^sk_[a-z0-9]{8}$' }, 'STRIPE_SECRET')],
@@ -98,7 +101,7 @@ const start = lines.findIndex((line) => line.startsWith('| `string` |'));
 assert.ok(start !== -1, 'README type table not found');
 const readmeTypes = [];
 for (let i = start; i < lines.length && lines[i].startsWith('|'); i++) {
-  const m = /^\| `([a-z0-9]+)` \|/.exec(lines[i]);
+  const m = /^\| `([A-Za-z0-9]+)` \|/.exec(lines[i]);
   if (m) readmeTypes.push(m[1]);
 }
 assert.ok(readmeTypes.length >= 20, `README type table looks truncated (${readmeTypes.length} types)`);

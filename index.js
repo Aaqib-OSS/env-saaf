@@ -83,6 +83,7 @@ const TYPE_EXAMPLES = {
   ipv4: '192.168.0.1',
   ipv6: '::1',
   semver: '1.2.3',
+  semverRange: '^1.0.0',
   base64: 'aGVsbG8=',
   port: '3000',
   date: '2026-01-31',
@@ -99,7 +100,7 @@ const KNOWN_TYPES = new Set(Object.keys(TYPE_EXAMPLES));
 // (`pattern`, `minLength`, `maxLength`) are rejected up front on any other
 // type so they cannot sit silently ignored as dead config (issue #211).
 const STRING_TYPES = new Set([
-  'string', 'email', 'url', 'file', 'uuid', 'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'base64', 'host', 'cron',
+  'string', 'email', 'url', 'file', 'uuid', 'jwt', 'hex', 'ipv4', 'ipv6', 'semver', 'semverRange', 'base64', 'host', 'cron',
 ]);
 const KNOWN_RULE_OPTIONS = new Set([
   'type',
@@ -817,6 +818,31 @@ const BASE64_RE = new RegExp(
 
 const SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
+// npm-style version ranges (issue #534), the node-semver grammar without the
+// semver package: `||` unions of comparator sets; a set is one hyphen range
+// (`1.2.3 - 2.3.4`) or space-separated comparators, each an optional
+// operator (<, <=, >, >=, =, ~, ~>, ^) and a partial version whose parts may
+// be x, X or * (`1`, `1.2`, `1.x`, `*`). Prerelease and build suffixes follow
+// the semver type, so does the one optional lowercase 'v'. Spaces after an
+// operator are allowed (`>= 1.0.0`). An empty side of `||` is rejected:
+// node-semver reads it as `*`, which would accept every version.
+const SEMVER_RANGE_PART = '(?:0|[1-9]\\d*|[xX*])';
+const SEMVER_RANGE_ID = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)';
+const SEMVER_RANGE_PARTIAL = `v?${SEMVER_RANGE_PART}(?:\\.${SEMVER_RANGE_PART}(?:\\.${SEMVER_RANGE_PART}`
+  + `(?:-${SEMVER_RANGE_ID}(?:\\.${SEMVER_RANGE_ID})*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?)?)?`;
+const SEMVER_RANGE_COMPARATOR_RE = new RegExp(`^(?:<=|>=|~>|[<>=~^])?${SEMVER_RANGE_PARTIAL}$`);
+const SEMVER_RANGE_HYPHEN_RE = new RegExp(`^${SEMVER_RANGE_PARTIAL}\\s+-\\s+${SEMVER_RANGE_PARTIAL}$`);
+
+function isSemverRange(value) {
+  return value.split(/\s*\|\|\s*/).every((set) => {
+    if (set === '') return false;
+    if (SEMVER_RANGE_HYPHEN_RE.test(set)) return true;
+    // `>= 1.0.0` and `~> 1.2.3` are one comparator; the operator keeps its
+    // version. Leading or trailing blanks leave an empty token and fail.
+    return set.replace(/(<=|>=|~>|[<>=~^])\s+/g, '$1').split(/\s+/).every((c) => SEMVER_RANGE_COMPARATOR_RE.test(c));
+  });
+}
+
 // Cron expressions (issue #472): five space-separated fields (minute hour
 // day-of-month month day-of-week) or one of the @yearly/@monthly/@weekly/
 // @daily/@hourly macros. Each field accepts `*`, single values, ranges,
@@ -1091,6 +1117,15 @@ function coerce(key, raw, type, trim = true, protocols, sensitive = false, of = 
       const s = String(v);
       if (!SEMVER_RE.test(s)) {
         throw new Error(`${key}: expected a valid semantic version (e.g. ${TYPE_EXAMPLES.semver}), got "${shown}"`);
+      }
+      return s;
+    }
+    case 'semverRange': {
+      // An npm version range (^1.2.3, >=1.2.0 <2.0.0, 1.x || 2.x). The value
+      // is returned unchanged, for the tool that resolves it.
+      const s = String(v);
+      if (!isSemverRange(s)) {
+        throw new Error(`${key}: expected a valid semver range (e.g. ${TYPE_EXAMPLES.semverRange}), got "${shown}"`);
       }
       return s;
     }
@@ -3051,6 +3086,7 @@ const ARRAY_ITEM_EXAMPLES = {
   ipv4: ['192.168.0.1', '10.0.0.1', '172.16.0.1'],
   ipv6: ['::1', '2001:db8::1', 'fe80::1%eth0'],
   semver: ['1.0.0', '2.0.0', '0.1.0'],
+  semverRange: ['^1.0.0', '~2.0.0', '>=3.0.0 <4.0.0'],
   base64: ['aGVsbG8=', 'd29ybGQ=', 'Zm9vYmFy'],
   port: ['3000', '8080', '5432'],
   date: ['2026-01-31', '2026-06-30', '2026-12-31'],
@@ -3267,6 +3303,11 @@ function boundedStringPlaceholder(type, example, rule, limit) {
         '192.168.0.10', '192.168.0.100', '192.168.10.100', '192.168.100.100'][length - 7] ?? example;
     case 'semver':
       return length < 6 ? example : length === 6 ? `v${example}` : `${example}+`.padEnd(length, 'x');
+    case 'semverRange':
+      // Each form up to 7 characters is still a range; a longer one grows
+      // build metadata ('^1.0.0+x…').
+      return length > 7 ? `${example}+`.padEnd(length, 'x')
+        : ['*', '^1', '1.0', '~1.0', '1.0.0', example, '>=1.0.0'][length - 1] ?? example;
     case 'file':
       if (length > example.length) return resizeExample('./config', length - 5) + '.json';
       return length > 2 ? `./${resizeExample('config', length - 2)}` : 'config'.slice(0, length);
@@ -3314,6 +3355,7 @@ function scalarPlaceholder(rule, stringGrowth) {
   const type = rule.type === undefined ? 'string' : rule.type;
   const placeholder = type === 'port' ? '3000' : type === 'url' ? urlPlaceholder(rule.protocols)
     : type === 'ipv4' ? '192.168.0.1' : type === 'ipv6' ? '::1' : type === 'semver' ? '1.0.0'
+    : type === 'semverRange' ? '^1.0.0'
     : type === 'date' ? '2026-01-31' : type === 'duration' ? '15m' : type === 'host' ? 'localhost'
     : type === 'file' ? './config.json'
     : type === 'email' ? 'user@example.com' : type === 'uuid' ? '550e8400-e29b-41d4-a716-446655440000'
@@ -3693,6 +3735,9 @@ function jsonSchemaForScalar(type, protocols) {
     // Issue #472: a faithful pattern for cron is impractical, so the type is
     // a plain string here; the real validation lives in `validateEnv`.
     case 'cron': return { type: 'string' };
+    // Issue #534: the same for a version range: `||` unions, hyphen ranges and
+    // x-ranges make a faithful pattern impractical.
+    case 'semverRange': return { type: 'string' };
     case 'url': {
       const property = { type: 'string', format: 'uri' };
       if (protocols) {

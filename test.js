@@ -3161,6 +3161,72 @@ assert.deepStrictEqual(
   assert.throws(() => validateEnv({ C: { type: 'array', of: 'cron' } }, { C: '0 0 * * *,banana' }), /expected a valid cron expression/);
 }
 
+// Issue #534: 'semverRange' accepts an npm range and returns it unchanged.
+{
+  for (const good of [
+    '^1.2.3', '~2.0.0', '1.2.3', '>=1.0.0', '<2.0.0', '=1.2.3',
+    '>1.0.0', '<=2.0.0', '>= 1.0.0', '^ 1.2.3', '>=v1.2.3',
+    '1.2.3 - 2.3.4', '1.0.0-alpha.1 - 2.0.0-beta.2', '1.x - 2',
+    '1.x', '1.2.x', '1.2.*', '1.*.*', '*', 'x', 'X', '1', '1.2',
+    '>=1.2.0 <2.0.0', '^1.0.0-beta.1', '1.2.3-beta.1', '1.2.3+build.5',
+    'v1.2.3', '^v1.2.3', '^1.2.3 || >=2.0.0 <3.0.0', '=1.2.3 || 2.x',
+    '^1.0.0  ||  ~2.0.0', '1.2.3-0', '~0.2.3',
+    // node-semver's `~>` is the same tilde, so a range pasted from a
+    // package.json passes.
+    '~>1.2.3', '~> 1.2.3',
+  ]) {
+    assert.strictEqual(validateEnv({ V: { type: 'semverRange' } }, { V: good }).V, good);
+  }
+  assert.strictEqual(
+    validateEnv({ V: { type: 'semverRange' } }, { V: '  ^1.2.3  ' }).V,
+    '^1.2.3',
+  );
+  for (const bad of [
+    'banana', '^', '=>1.0.0', '1.2.3.4', '>=', '~>', '||', 'V1.2.3', '01.2.3', '1.02.3',
+    '1.2.3-', '1.2.3+', '1.2.3-01', '1.2.3 -', 'latest', '^1.2.3.4', '1.0.0 | 2.0.0', 'vv1.2.3',
+    // A hyphen range is a whole comparator set on its own.
+    '1.2.3 - 2.3.4 >=1.0.0',
+    // An empty side of || is rejected on purpose: node-semver reads it as
+    // `*`, which would accept every version.
+    '1.0.0 ||', '|| 1.0.0',
+  ]) {
+    assert.throws(
+      () => validateEnv({ V: { type: 'semverRange' } }, { V: bad }),
+      /expected a valid semver range \(e\.g\. \^1\.0\.0\)/,
+      bad,
+    );
+  }
+  assert.throws(() => validateEnv({ V: { type: 'semverRange', trim: false } }, { V: ' ^1.2.3' }), /expected a valid semver range/);
+  assert.throws(() => validateEnv({ V: { type: 'semverRange', required: true } }, {}), EnvSaafError);
+  const example = generateExample({ V: { type: 'semverRange', required: true } });
+  assert.ok(example.includes('V=^1.0.0'));
+  assert.doesNotThrow(() => validateEnv({ V: { type: 'semverRange', required: true } }, parseEnvFile(example)));
+  // Bounded examples are still ranges, at every length.
+  for (let length = 1; length <= 40; length++) {
+    const schema = { V: { type: 'semverRange', minLength: length, maxLength: length } };
+    const value = parseEnvFile(generateExample(schema)).V;
+    assert.strictEqual(validateEnv(schema, { V: value }).V.length, length, value);
+  }
+  assert.deepStrictEqual(toJsonSchema({ V: { type: 'semverRange' } }).properties.V, { type: 'string' });
+  assert.deepStrictEqual(
+    toJsonSchema({ VERSIONS: { type: 'array', of: 'semverRange' } }).properties.VERSIONS.items,
+    { type: 'string' },
+  );
+  assert.deepStrictEqual(
+    validateEnv({ V: { type: 'array', of: 'semverRange' } }, { V: '^1.2.3,>=1.0.0 <2.0.0,1.x' }).V,
+    ['^1.2.3', '>=1.0.0 <2.0.0', '1.x'],
+  );
+  assert.throws(
+    () => validateEnv({ V: { type: 'array', of: 'semverRange' } }, { V: '^1.2.3,banana' }),
+    /expected a valid semver range/,
+  );
+  // Array items are ranges too, not the string placeholders a,b,c.
+  const arraySchema = { V: { type: 'array', of: 'semverRange' } };
+  const arrayExample = generateExample(arraySchema);
+  assert.ok(arrayExample.includes('V=^1.0.0,~2.0.0,>=3.0.0 <4.0.0\n'), arrayExample);
+  assert.deepStrictEqual(validateEnv(arraySchema, parseEnvFile(arrayExample)).V, ['^1.0.0', '~2.0.0', '>=3.0.0 <4.0.0']);
+}
+
 // Issue #40: 'date' type — ISO 8601 dates and datetimes become Date objects.
 // Impossible dates are rejected instead of rolling over to the next month.
 {
@@ -4266,6 +4332,7 @@ assert.deepStrictEqual(
     ['hex', 'not-hex!', 'e.g. deadbeef'],
     ['ipv4', '999.1.1.1', 'e.g. 192.168.0.1'],
     ['semver', '1.2', 'e.g. 1.2.3'],
+    ['semverRange', 'banana', 'e.g. ^1.0.0'],
     ['base64', 'not base64!', 'e.g. aGVsbG8='],
     ['port', 'abc', '0-65535, e.g. 3000'],
     ['date', '2026-02-31', 'e.g. 2026-01-31'],
@@ -6014,6 +6081,7 @@ assert.deepStrictEqual(
       ['hex', 'deadbeef', /^dead/, 4, 16],
       ['ipv4', '192.168.0.1', /^192\.168\./, 7, 15],
       ['semver', '1.2.3-beta.1', /^1\.2\.3/, 5, 20],
+      ['semverRange', '^1.0.0', /^\^1\.0\.0$/, 5, 20],
       ['base64', 'aGVsbG8=', /^aGVs/, 4, 16],
       ['host', 'db.internal', /\.internal$/, 3, 30],
     ];
@@ -6839,7 +6907,7 @@ assert.deepStrictEqual(
   // valid against the rule — the init -> check loop stays clean. ('file' is
   // excluded: that type checks the path exists on disk, which a placeholder
   // in a fresh repo cannot guarantee.)
-  const scalarTypes = ['string', 'email', 'number', 'int', 'boolean', 'url', 'uuid', 'jwt', 'hex', 'ipv4', 'semver', 'base64', 'port', 'date', 'duration', 'host', 'json', 'cron'];
+  const scalarTypes = ['string', 'email', 'number', 'int', 'boolean', 'url', 'uuid', 'jwt', 'hex', 'ipv4', 'semver', 'semverRange', 'base64', 'port', 'date', 'duration', 'host', 'json', 'cron'];
   for (const of of scalarTypes) {
     const ex = generateExample({ K: { type: 'array', of } });
     const line = ex.split('\n').find((l) => l.startsWith('K='));
@@ -6898,6 +6966,7 @@ assert.deepStrictEqual(
   assert.ok(generateExample({ DU: { type: 'duration' } }).includes('DU=15m'));
   assert.ok(generateExample({ H: { type: 'host' } }).includes('H=localhost'));
   assert.ok(generateExample({ S: { type: 'semver' } }).includes('S=1.0.0'));
+  assert.ok(generateExample({ R: { type: 'semverRange' } }).includes('R=^1.0.0'));
   assert.ok(generateExample({ IP: { type: 'ipv4' } }).includes('IP=192.168.0.1'));
   // `file` stays the documented exception: no placeholder can guarantee the
   // path exists, so its example is a path the user must create.
