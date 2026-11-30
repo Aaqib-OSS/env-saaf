@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `validateSchema` rejects a `default` whose shape its type cannot produce (`default: {}` on a `string` rule used to become `"[object Object]"` at runtime), including inside grouped schemas. The shapes the types document keep working: a parsed value for `json`, an array or string for `array`, and a Date or date string for `date` (fixes #568).
+
 ## 1.10.0 — 2026-11-30
 
 - Added: `integer` is an alias for `int`, including for array items. Unknown rule types can suggest a nearby valid type (#546).
