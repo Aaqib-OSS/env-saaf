@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: `scanCode` now detects top-level keys in inline object-literal schemas passed to `validateEnv({...})` and `loadEnv({...})`, so `check` no longer reports those keys as `UNUSED` (fixes #438).
 - Added: `array` values are parsed CSV-style — a double-quoted item may contain the separator (`NAMES="Doe, John",Smith` gives `['Doe, John', 'Smith']`), `""` inside a quoted item is an escaped quote, whitespace around a quoted item is tolerated, and a quoted item keeps its exact content. Typed items (`of: 'int'`, `of: 'url'`, …) coerce quoted items the same as unquoted ones, and the same parsing applies to array defaults given as strings and to values read from a `.env` file (a quoted segment followed by more content is kept whole instead of silently truncated). An unterminated quote or text after a quoted item fails with the key and the item index. `print` quotes array items that contain the separator (or a quote, newline, ` #` or leading/trailing space), so printed output round-trips (fixes #468).
 
 - Fixed: `parseEnvFile` no longer treats unquoted values starting with `#` (such as `THEME_COLOR=#FF0000` or `FOO= #FF0000`) as inline comments and drops them to `""`. An inline `#` comment now starts only when preceded by whitespace (or at the start of a line for full-line comments); `FOO=bar #baz`, `FOO=bar#baz` and quoted values are unchanged (fixes #567).
