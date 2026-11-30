@@ -988,7 +988,8 @@ assert.deepStrictEqual(diffEnv([], []), { usedNotDocumented: [], documentedNotUs
     assert.deepStrictEqual(parseEnvFile(input), {
       _NAME9: 'a=b # literal', SINGLE: 'MY KEY=literal',
       MULTI: 'first\napp.name=literal\nMY-KEY=literal\nMY KEY=literal\nlast',
-      PLAIN: '1', EMPTY: '',
+      PLAIN: '1', EMPTY: '# MY-KEY=ignored',
+
     });
   }
 }
@@ -1052,7 +1053,8 @@ assert.deepStrictEqual(diffEnv([], []), { usedNotDocumented: [], documentedNotUs
       const prefix = pick(['', 'export ', 'export\t']);
       const comment = pick(['', ' # trailing', '\t# trailing']);
       lines.push(pick(spaces) + prefix + key + pick(spaces) + '=' + pick(spaces) + encoded + comment);
-      expected[key] = value;
+      expected[key] = encoded === '' && comment ? comment.trim() : value;
+
     }
 
     const valid = lines.join(newline) + newline;
@@ -1446,7 +1448,8 @@ assert.ok(!ex.includes('sk_live'));
   const { parseEnvFile, loadEnv } = require('./index');
   assert.deepStrictEqual(
     parseEnvFile('PORT=3000 # my port\nDEBUG=true # enable logs\nNAME="x # y"\nNOTE=\'a # b\' # trailing\nEMPTY= # nothing\nURL=https://example.com/#frag\n'),
-    { PORT: '3000', DEBUG: 'true', NAME: 'x # y', NOTE: 'a # b', EMPTY: '', URL: 'https://example.com/#frag' }
+    { PORT: '3000', DEBUG: 'true', NAME: 'x # y', NOTE: 'a # b', EMPTY: '# nothing', URL: 'https://example.com/#frag' }
+
   );
   // end-to-end: a .env file with inline comments validates via loadEnv
   const fs = require('node:fs');
@@ -10756,4 +10759,23 @@ Promise.all([pathsStringTest, watchModeTest, watchModeErrorPathTest, watchModeEs
   assert.throws(() => validateSchema({ A: { type: 'array', of: 'emial' } }), /did you mean "email"/i);
   assert.throws(() => validateSchema({ A: { type: 'unrelated' } }), e =>
     e.errors[0] === 'A: unknown type "unrelated"');
+}
+
+// Issue #567: unquoted values starting with '#' are data, not inline comments.
+{
+  assert.deepStrictEqual(
+    parseEnvFile('THEME_COLOR=#FF0000\nFOO= #FF0000\nWITH_COMMENT=#FF0000 # primary\nBAR=baz # comment\nNO_SPACE=bar#baz\n# full-line comment\nQUOTED="#FF0000 # kept"\n'),
+    {
+      THEME_COLOR: '#FF0000',
+      FOO: '#FF0000',
+      WITH_COMMENT: '#FF0000',
+      BAR: 'baz',
+      NO_SPACE: 'bar#baz',
+      QUOTED: '#FF0000 # kept',
+    },
+  );
+  assert.deepStrictEqual(
+    validateEnv({ THEME_COLOR: { type: 'string', required: true } }, parseEnvFile('THEME_COLOR=#FF0000\n')),
+    { THEME_COLOR: '#FF0000' },
+  );
 }
