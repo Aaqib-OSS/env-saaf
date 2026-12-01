@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: `validateSchema` rejects a `default` whose shape its type cannot produce (`default: {}` on a `string` rule used to become `"[object Object]"` at runtime), including inside grouped schemas. The shapes the types document keep working: a parsed value for `json`, an array or string for `array`, and a Date or date string for `date` (fixes #568).
 - Added: `check` validates `.env` values against an inline `validateEnv` / `loadEnv` object-literal schema found in code, the same way a `--schema` run reports invalid values (exit 1, key and expected type). An explicit `--schema` file still takes precedence. Non-literal schemas are ignored without crashing (fixes #569).
 - Added: `env-saaf diff <fileA> <fileB>` compares two env files and reports keys only in A or only in B (exit 1 when the key sets differ, 0 when they match, 2 for usage or I/O errors). Default output and `--json` name keys only, never values. `--values` also lists keys present in both files whose values differ (fixes #475).
 

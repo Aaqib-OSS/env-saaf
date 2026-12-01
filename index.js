@@ -227,6 +227,37 @@ function groupShape(rule) {
     && isObject(rule.schema);
 }
 
+// Issue #568: a `default` is only usable in a shape its type can produce.
+// A default that is not (`{}`, `[]`, `null`, a function) is a schema typo, and
+// left alone it is stringified at runtime (`default: {}` becomes
+// "[object Object]"). `json` takes any parsed JSON value, `array` takes an
+// array or the delimited string a value would be written as, and `date` takes a
+// Date or a date string.
+const DEFAULT_SCALAR_TYPES = ['string', 'number', 'boolean', 'bigint'];
+
+function defaultShapeError(key, type, value) {
+  const canonical = canonicalType(type);
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    return canonical === 'json'
+      ? `${key}: "default" must be a JSON value, not a ${typeof value}`
+      : `${key}: "default" must be a string, number, boolean or bigint`;
+  }
+  if (canonical === 'json') return null;
+  if (canonical === 'array') {
+    return Array.isArray(value) || DEFAULT_SCALAR_TYPES.includes(typeof value)
+      ? null
+      : `${key}: "default" must be a string or an array`;
+  }
+  if (canonical === 'date') {
+    return value instanceof Date || DEFAULT_SCALAR_TYPES.includes(typeof value)
+      ? null
+      : `${key}: "default" must be a string or a Date`;
+  }
+  return DEFAULT_SCALAR_TYPES.includes(typeof value)
+    ? null
+    : `${key}: "default" must be a string, number, boolean or bigint`;
+}
+
 function invalidSchema(errors) {
   const unique = [...new Set(errors)];
   return new EnvSaafError(unique, 'Invalid schema:\n' + unique.map(e => `  - ${e}`).join('\n'));
@@ -542,6 +573,10 @@ function validateSchemaRules(schema, warn, patterns = new Map(), prefix = '', an
     if (rule.length !== undefined && (!Number.isInteger(rule.length) || rule.length < 0)) {
       errors.push(`${key}: "length" must be a non-negative integer`);
     }
+    if (rule.default !== undefined && KNOWN_TYPES.has(effectiveType)) {
+      const shapeError = defaultShapeError(key, effectiveType, rule.default);
+      if (shapeError) errors.push(shapeError);
+    }
     // Issue #220: an empty `choices` list can never match any value — it is
     // a schema bug, not a value that fails validation. Issue #450: a
     // non-array `choices` is the same class of bug — a string would degrade
@@ -596,12 +631,7 @@ function validateSchemaRules(schema, warn, patterns = new Map(), prefix = '', an
       if (choicesValid && rule.default !== undefined && KNOWN_TYPES.has(effectiveType) && itemTypeOk && separatorOk) {
         const sensitive = rule.sensitive === true;
         const shown = sensitive ? maskValue(rule.default) : rule.default;
-        const parsedOk = effectiveType === 'json' || (effectiveType === 'array' && Array.isArray(rule.default));
-        if (rule.default !== null && typeof rule.default === 'object' && !parsedOk) {
-          errors.push(`${key}: "default" expected a string value, got ${Array.isArray(rule.default) ? 'an array' : 'an object'}`);
-        } else if (rule.default === null && effectiveType !== 'json') {
-          errors.push(`${key}: "default" cannot be null for type '${effectiveType}'`);
-        } else {
+        if (defaultShapeError(key, effectiveType, rule.default) === null) {
           try {
             const val = coerce(key, rule.default, effectiveType, rule.trim !== false, rule.protocols, sensitive, rule.of, rule.separator, rule.skipEmpty === true);
             const choices = normalizedChoices(key, rule);

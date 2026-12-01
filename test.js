@@ -10767,6 +10767,33 @@ const pathsStringTest = (async () => {
   }
 })();
 
+// Issue #568: a `default` in a shape its type cannot produce is a schema
+// error up front, not a value to stringify at runtime (`{}` became
+// "[object Object]").
+{
+  const message = /"default" must be a string, number, boolean or bigint/;
+  for (const value of [{}, [], () => 'hi', null]) {
+    assert.throws(() => validateSchema({ X: { type: 'string', default: value } }), message);
+  }
+  assert.throws(() => validateSchema({ X: { type: 'number', default: {} } }), message);
+  assert.throws(() => validateSchema({ X: { default: [] } }), message);
+  // Grouped schemas are covered through the inner rules, under their full name.
+  assert.throws(
+    () => validateSchema({ DB: { prefix: 'DB_', schema: { HOST: { type: 'string', default: {} } } } }),
+    err => err instanceof EnvSaafError && err.errors.some(m => m.startsWith('DB_HOST: ') && message.test(m)),
+  );
+  // Scalar defaults, and the types that document parsed defaults, still pass.
+  assert.doesNotThrow(() => validateSchema({ N: { type: 'int', default: 42 } }));
+  assert.doesNotThrow(() => validateSchema({ B: { default: true } }));
+  assert.doesNotThrow(() => validateSchema({ J: { type: 'json', default: { a: 1 } } }));
+  assert.doesNotThrow(() => validateSchema({ A: { type: 'array', of: 'int', default: [1, 2] } }));
+  assert.doesNotThrow(() => validateSchema({ D: { type: 'date', default: new Date(0) } }));
+  assert.throws(
+    () => validateSchema({ J: { type: 'json', default: () => '{}' } }),
+    /"default" must be a JSON value, not a function/,
+  );
+}
+
 // Issue #519: validateSchema rejects a default that is not in `choices` (or fails coercion).
 {
   assert.throws(
