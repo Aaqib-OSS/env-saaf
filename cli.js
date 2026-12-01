@@ -799,7 +799,8 @@ function isDeclaredValue(raw, rule) {
   const separator = rule.separator === undefined ? ',' : rule.separator;
   if (rule.default !== undefined && typeof rule.default !== 'object'
     && String(rule.default).trim() === raw.trim()) return true;
-  if (Array.isArray(rule.default) && rule.default.map(String).join(separator) === raw.trim()) return true;
+  if (Array.isArray(rule.default)
+    && rule.default.map(item => String(item).trim()).join(separator) === raw.split(separator).map(item => item.trim()).join(separator)) return true;
   if (!Array.isArray(rule.choices)) return false;
   const choices = rule.choices.map(String);
   const items = rule.type === 'array' ? raw.split(separator) : [raw];
