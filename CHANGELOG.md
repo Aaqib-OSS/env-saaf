@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed: `check --schema <file>` (and the other `--schema` commands) report a schema that cannot be loaded as one `env-saaf: cannot load schema <path>: <reason>` line, exit 2, without Node's multi-line `Require stack:` block; the JSON `error` string is the same single line (fixes #578).
+- Fixed: `validateSchema` rejects numeric, boolean and bigint defaults for `date` rules, naming the key before environment validation. Date objects and date strings remain supported (fixes #577).
 - Fixed: `diff --values` exits 1 (and reports `ok: false` with `--json`) when a value differs, even when the key sets match — it used to print `changed: ...` and still exit 0, so a CI drift check could never fail (fixes #576).
 - Fixed: `validateSchema` rejects a `default` whose shape its type cannot produce (`default: {}` on a `string` rule used to become `"[object Object]"` at runtime), including inside grouped schemas. The shapes the types document keep working: a parsed value for `json`, an array or string for `array`, and a Date or date string for `date` (fixes #568).
 - Added: `check` validates `.env` values against an inline `validateEnv` / `loadEnv` object-literal schema found in code, the same way a `--schema` run reports invalid values (exit 1, key and expected type). An explicit `--schema` file still takes precedence. Non-literal schemas are ignored without crashing (fixes #569).
