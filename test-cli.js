@@ -788,6 +788,49 @@ try {
     assert.strictEqual(revealedPayload.PORT, 8080);
   }
 
+  // Issue #569: check validates .env against an inline schema found in code.
+  {
+    const dir = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    const r = run(['check', dir, '--json'], dir);
+    assert.strictEqual(r.status, 1, r.stderr + r.stdout);
+    const payload = JSON.parse(r.stdout);
+    assert.ok(Array.isArray(payload.invalid) && payload.invalid.length >= 1, r.stdout);
+    assert.ok(payload.invalid.some((e) => /PORT/.test(typeof e === 'string' ? e : JSON.stringify(e))), r.stdout);
+    assert.ok(/int|integer|number|PORT/i.test(JSON.stringify(payload.invalid)), r.stdout);
+
+    const okDir = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      '.env': 'PORT=3000\n',
+      '.env.example': 'PORT=\n',
+    });
+    const ok = run(['check', okDir, '--json'], okDir);
+    assert.strictEqual(ok.status, 0, ok.stderr + ok.stdout);
+    const okPayload = JSON.parse(ok.stdout);
+    assert.deepStrictEqual(okPayload.invalid || [], []);
+
+    const schemaFile = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      'env.schema.js': "module.exports = { PORT: { type: 'string' } };\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    // --schema wins: 'abc' is valid as a string, so the inline int rule is not applied.
+    const schemaWins = run(['check', schemaFile, '--schema', 'env.schema.js', '--json'], schemaFile);
+    assert.strictEqual(schemaWins.status, 0, schemaWins.stderr + schemaWins.stdout);
+
+    const nonLiteral = mkProject({
+      'src/app.js': "const schema = { PORT: { type: 'int' } };\nvalidateEnv(schema);\nconsole.log(process.env.PORT);\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    const ignored = run(['check', nonLiteral, '--json'], nonLiteral);
+    assert.strictEqual(ignored.status, 0, ignored.stderr + ignored.stdout);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });

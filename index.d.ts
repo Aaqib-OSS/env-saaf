@@ -369,6 +369,19 @@ export function scanCodeLocations(
 ): { vars: string[]; locations: Record<string, ScanLocation[]> };
 export function scanDir(dir: string): string[];
 /**
+ * Object-literal schemas passed as the first argument to `validateEnv({...})`
+ * or `loadEnv({...})` in `text`. Non-literal arguments and literals that are
+ * not a valid schema are ignored (issue #569).
+ */
+export function extractInlineEnvSchemas(text: string): EnvSchema[];
+/**
+ * `extractInlineEnvSchemas` over every scanned file in `dir`.
+ */
+export function scanDirInlineEnvSchemas(
+  dir: string,
+  options?: { exclude?: string[] },
+): EnvSchema[];
+/**
  * Directory scan with a `locations` map. Paths are relative to `dir` with
  * forward slashes; `vars` matches `scanDir` (issue #335).
  */

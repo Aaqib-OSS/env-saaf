@@ -3208,6 +3208,49 @@ function listScanFiles(dir, options = {}) {
   return files;
 }
 
+// Issue #569: recover object-literal schemas passed to validateEnv/loadEnv
+// so `check` can validate .env values without a separate --schema file.
+function extractInlineEnvSchemas(text) {
+  expectString('extractInlineEnvSchemas', text, 'source text');
+  const src = text;
+  const code = codeOnly(src);
+  const codeView = code.split(MASKED).join(' ');
+  const schemas = [];
+  const schemaCalls = /\b(?:validateEnv|loadEnv)\s*\(/g;
+  for (const m of codeView.matchAll(schemaCalls)) {
+    let openBrace = m.index + m[0].length;
+    while (/\s/.test(codeView[openBrace] || '')) openBrace++;
+    // Same scope as #438: only a literal object as the first argument.
+    if (codeView[openBrace] !== '{') continue;
+    const closeBrace = findMatchingBrace(codeView, openBrace);
+    if (closeBrace === -1) continue;
+    const literal = src.slice(openBrace, closeBrace + 1);
+    let value;
+    try {
+      value = new Function('"use strict"; return (' + literal + ');')();
+    } catch {
+      continue;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    try {
+      validateSchema(value);
+    } catch {
+      continue;
+    }
+    schemas.push(value);
+  }
+  return schemas;
+}
+
+function scanDirInlineEnvSchemas(dir, options = {}) {
+  expectString('scanDirInlineEnvSchemas', dir, 'a directory path');
+  const schemas = [];
+  for (const file of listScanFiles(dir, options)) {
+    schemas.push(...extractInlineEnvSchemas(fs.readFileSync(file, 'utf8')));
+  }
+  return schemas;
+}
+
 function scanDir(dir, options = {}) {
   expectString('scanDir', dir, 'a directory path');
   const found = new Set();
@@ -4299,4 +4342,4 @@ function toJsonSchema(schema) {
   return result;
 }
 
-module.exports = { validateEnv, validateSchema, loadEnv, loadEnvAsync, EnvSaafError, parseEnvFile, scanCode, scanCodeLocations, scanDir, scanDirLocations, diffEnv, maskValue, maskSecrets, generateExample, toJsonSchema };
+module.exports = { validateEnv, validateSchema, loadEnv, loadEnvAsync, EnvSaafError, parseEnvFile, scanCode, scanCodeLocations, scanDir, scanDirLocations, extractInlineEnvSchemas, scanDirInlineEnvSchemas, diffEnv, maskValue, maskSecrets, generateExample, toJsonSchema };

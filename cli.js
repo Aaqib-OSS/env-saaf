@@ -51,7 +51,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { types: { isModuleNamespaceObject } } = require('node:util');
-const { scanCode, scanCodeLocations, scanDir, scanDirLocations, parseEnvFile, diffEnv, validateEnv, EnvSaafError, generateExample, toJsonSchema, maskValue } = require('./index');
+const { scanCode, scanCodeLocations, scanDir, scanDirLocations, extractInlineEnvSchemas, scanDirInlineEnvSchemas, parseEnvFile, diffEnv, validateEnv, EnvSaafError, generateExample, toJsonSchema, maskValue } = require('./index');
 
 const argv = process.argv.slice(2);
 // --version / -v is global: report the installed version wherever it appears, before anything else runs
@@ -1334,7 +1334,32 @@ async function runCheck() {
       }
     }
   }
-  // Issue #428: --fix appends the missing keys to the template file instead
+  // Issue #569: with no --schema file, validate .env against an inline
+  // validateEnv/loadEnv object literal found in the scanned code. An
+  // explicit --schema always wins. Non-literal schemas are ignored.
+  if (!schemaOpt) {
+    const inlineSchemas = scanFile !== null
+      ? extractInlineEnvSchemas(readScanFile())
+      : scanDirInlineEnvSchemas(dir, { exclude: excludeOpts });
+    if (inlineSchemas.length) {
+      const inlineSchema = Object.assign({}, ...inlineSchemas);
+      const targetName = fileExplicit ? fileOpt : (envFileFound ? '.env' : null);
+      if (targetName) {
+        const rawValues = readEnvFile(path.join(dir, targetName));
+        const guard = secrets.length > 0 ? buildExampleGuard(inlineSchema, secrets, isolatedExample) : null;
+        const values = guard
+          ? Object.fromEntries(Object.entries(rawValues).filter(([k]) => !guard.strip.has(k)))
+          : rawValues;
+        try {
+          validateEnv(inlineSchema, values);
+        } catch (e) {
+          if (!(e instanceof EnvSaafError)) throw e;
+          invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
+        }
+      }
+    }
+  }
+    // Issue #428: --fix appends the missing keys to the template file instead
   // of only reporting them. It only ever adds: existing keys and values are
   // left untouched, nothing is removed, and the real .env is never written —
   // only the template file (--file names it when given). With a schema, each

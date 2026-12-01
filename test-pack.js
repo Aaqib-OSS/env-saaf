@@ -19,8 +19,8 @@ const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 const EXPECTED_EXPORTS = [
-  'EnvSaafError', 'diffEnv', 'generateExample', 'loadEnv', 'loadEnvAsync', 'maskSecrets',
-  'maskValue', 'parseEnvFile', 'scanCode', 'scanCodeLocations', 'scanDir', 'scanDirLocations',
+  'EnvSaafError', 'diffEnv', 'extractInlineEnvSchemas', 'generateExample', 'loadEnv', 'loadEnvAsync', 'maskSecrets',
+  'maskValue', 'parseEnvFile', 'scanCode', 'scanCodeLocations', 'scanDir', 'scanDirInlineEnvSchemas', 'scanDirLocations',
   'toJsonSchema', 'validateEnv', 'validateSchema',
 ];
 
