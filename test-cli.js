@@ -831,6 +831,45 @@ try {
     assert.strictEqual(ignored.status, 0, ignored.stderr + ignored.stdout);
   }
 
+  // Issue #475: `diff` compares two env files by key set (and optionally values).
+  {
+    const dir = mkProject({
+      '.env': 'PORT=3000\nHOST=localhost\nSECRET=alpha\n',
+      '.env.production': 'PORT=8080\nHOST=localhost\nDEBUG=false\n',
+    });
+    const r = run(['diff', '.env', '.env.production'], dir);
+    assert.strictEqual(r.status, 1, r.stderr);
+    assert.ok(/only in \.env: SECRET/.test(r.stdout), r.stdout);
+    assert.ok(/only in \.env\.production: DEBUG/.test(r.stdout), r.stdout);
+    assert.ok(!/changed/.test(r.stdout), `values stay hidden without --values: ${r.stdout}`);
+    assert.ok(!/alpha|8080|3000|false/.test(r.stdout + r.stderr), `no values leaked: ${r.stdout}${r.stderr}`);
+
+    const sameKeys = run(['diff', '.env', '.env'], dir);
+    assert.strictEqual(sameKeys.status, 0, sameKeys.stderr);
+    assert.ok(/same keys/.test(sameKeys.stdout), sameKeys.stdout);
+
+    const withValues = run(['diff', '.env', '.env.production', '--values'], dir);
+    assert.strictEqual(withValues.status, 1, withValues.stderr);
+    assert.ok(/changed: PORT/.test(withValues.stdout), withValues.stdout);
+    assert.ok(!/3000|8080|alpha/.test(withValues.stdout + withValues.stderr), `no values leaked with --values: ${withValues.stdout}`);
+
+    const json = run(['diff', '.env', '.env.production', '--json'], dir);
+    assert.strictEqual(json.status, 1, json.stderr);
+    const payload = JSON.parse(json.stdout);
+    assert.deepStrictEqual(payload.onlyInA, ['SECRET']);
+    assert.deepStrictEqual(payload.onlyInB, ['DEBUG']);
+    assert.deepStrictEqual(payload.changed, ['PORT']);
+    assert.strictEqual(payload.ok, false);
+
+    const missing = run(['diff', '.env', '.env.missing'], dir);
+    assert.strictEqual(missing.status, 2, missing.stderr);
+    assert.ok(/not found/.test(missing.stderr), missing.stderr);
+
+    const usage = run(['diff', '.env'], dir);
+    assert.strictEqual(usage.status, 2, usage.stderr);
+    assert.ok(/two files/.test(usage.stderr), usage.stderr);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });
