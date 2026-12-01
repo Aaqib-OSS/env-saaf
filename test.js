@@ -4503,7 +4503,7 @@ assert.deepStrictEqual(
     assert.strictEqual(fs.readFileSync(path.join(dir, '.env.example'), 'utf8'), generateExample(starter));
     assert.strictEqual(run(['check', dir]).status, 0);
     fs.writeFileSync(path.join(dir, '.env'),
-      'APP_NAME=myapp\nRETRIES=3\nDEBUG=false\nPORT=3000\nAPI_URL=https://example.com\nSUPPORT_EMAIL=a@b.com\nSHUTDOWN_TIMEOUT=15m\nDB_HOST=localhost\n');
+      'APP_NAME=myapp\nRETRIES=3\nDEBUG=false\nPORT=3000\nAPI_URL=https://api.app.test\nSUPPORT_EMAIL=a@b.com\nSHUTDOWN_TIMEOUT=15m\nDB_HOST=localhost\n');
     assert.strictEqual(run(['check', dir, '--schema', './env.schema.cjs']).status, 0);
     fs.rmSync(path.join(dir, '.env'));
 
@@ -4591,7 +4591,7 @@ assert.deepStrictEqual(
       + 'const p = process.env.PORT, u = process.env.API_URL, e = process.env.SUPPORT_EMAIL;\n'
       + 'const t = process.env.SHUTDOWN_TIMEOUT, h = process.env.DB_HOST, f = process.env.FOO;\n');
     fs.writeFileSync(path.join(dir, '.env'),
-      'APP_NAME=myapp\nRETRIES=3\nDEBUG=false\nPORT=3000\nAPI_URL=https://example.com\nSUPPORT_EMAIL=a@b.com\nSHUTDOWN_TIMEOUT=15m\nDB_HOST=localhost\nFOO=bar\n');
+      'APP_NAME=myapp\nRETRIES=3\nDEBUG=false\nPORT=3000\nAPI_URL=https://api.app.test\nSUPPORT_EMAIL=a@b.com\nSHUTDOWN_TIMEOUT=15m\nDB_HOST=localhost\nFOO=bar\n');
     const roundTrip = run(['check', dir, '--schema', './env.schema.js']);
     assert.strictEqual(roundTrip.status, 0, roundTrip.stdout + roundTrip.stderr);
     assert.ok(roundTrip.stdout.includes('all clean'), roundTrip.stdout);

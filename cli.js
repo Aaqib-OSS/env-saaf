@@ -612,9 +612,11 @@ function shannonEntropy(str) {
   return entropy;
 }
 
-function isPlaceholderToken(v) {
+// The wording-based half of the placeholder test, shared with the values check
+// (issue #579). The distinct-character rule lives only in isPlaceholderToken:
+// it would also match real values such as PORT=3000.
+function isPlaceholderWord(v) {
   if (/^(?:<[^>]+>|\[[^\]]+\]|\$\{[^}]+\})$/.test(v)) return true;
-  if (new Set(v).size <= 2) return true;
   const lower = v.toLowerCase();
   if (PLACEHOLDER_WORDS.has(lower)) return true;
   if (/^[a-z0-9_-]+$/.test(v) || /^[A-Z0-9_-]+$/.test(v)) {
@@ -625,6 +627,10 @@ function isPlaceholderToken(v) {
     }
   }
   return false;
+}
+
+function isPlaceholderToken(v) {
+  return new Set(v).size <= 2 || isPlaceholderWord(v);
 }
 
 function isHexPlaceholder(v) {
@@ -732,6 +738,38 @@ function isSecretExampleValue(raw, depth = 0) {
     if (parts.length >= 2) return parts.some(part => isSecretExampleValue(part, depth + 1));
   }
   return isSecretToken(v);
+}
+
+// Issue #579: values `generateExample` writes for string, url and email rules.
+// Read from the generator so the values check never keeps a second list. Typed
+// samples that are also plausible real values (3000, localhost, UTC) are left out.
+let generatedPlaceholders = null;
+function generatedExamplePlaceholders() {
+  if (generatedPlaceholders === null) {
+    const text = generateExample({
+      TEXT: {},
+      URL: { type: 'url' },
+      EMAIL: { type: 'email' },
+      URLS: { type: 'array', of: 'url' },
+      EMAILS: { type: 'array', of: 'email' },
+    });
+    generatedPlaceholders = new Set(Object.values(parseEnvFile(text)).map(v => v.toLowerCase()));
+  }
+  return generatedPlaceholders;
+}
+
+// Keys of a real values file whose value is still a template placeholder.
+// Names only, so a value is never echoed. A value the schema lists in `choices`
+// was picked on purpose (CACHE=none), so it is not a leftover.
+function findPlaceholderKeys(values, rules) {
+  return Object.keys(values).filter((key) => {
+    const raw = values[key];
+    if (typeof raw !== 'string') return false;
+    const v = raw.trim();
+    if (!isPlaceholderWord(v) && !generatedExamplePlaceholders().has(v.toLowerCase())) return false;
+    const rule = rules.get(key);
+    return !(rule && Array.isArray(rule.choices) && rule.choices.includes(raw));
+  });
 }
 
 // Parse the template without consulting ambient process.env so `${API_KEY}` in
@@ -1297,6 +1335,7 @@ async function runCheck() {
   // is skipped. Failures land in the existing `invalid` field (the library's
   // errors already name the key) and fail the check like a missing key.
   let invalid = [];
+  let placeholders = [];
   // Issue #358: the schema is a third source of truth; report both directions
   // against the example file, using flattened group names.
   let schemaNotDocumented = [];
@@ -1338,6 +1377,7 @@ async function runCheck() {
         if (!(e instanceof EnvSaafError)) throw e;
         invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
       }
+      if (targetName !== fileOpt) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(schema));
       if (valuesOpt !== null) {
         valuesExtra = Object.keys(rawValues).filter((k) => !documented.includes(k) && !declared.includes(k));
       }
@@ -1365,6 +1405,7 @@ async function runCheck() {
           if (!(e instanceof EnvSaafError)) throw e;
           invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
         }
+        if (targetName !== fileOpt) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(inlineSchema));
       }
     }
   }
@@ -1402,12 +1443,12 @@ async function runCheck() {
   const scaffoldAhead = used.length === 0 && documented.length > 0
     && usedNotDocumented.length === 0 && secrets.length === 0
     && envExtra.length === 0 && envMissing.length === 0 && invalid.length === 0
-    && valuesExtra.length === 0
+    && placeholders.length === 0 && valuesExtra.length === 0
     && schemaNotDocumented.length === 0 && documentedNotInSchema.length === 0;
   const scaffoldNote = `no process.env usage found in code yet — ${documented.length} ${documented.length === 1 ? 'key' : 'keys'} in ${fileOpt} ${documented.length === 1 ? 'is' : 'are'} not used by any code yet`;
   const ok = scaffoldAhead || (usedNotDocumented.length === 0 && documentedNotUsed.length === 0
     && secrets.length === 0 && envExtra.length === 0 && envMissing.length === 0 && invalid.length === 0
-    && valuesExtra.length === 0
+    && placeholders.length === 0 && valuesExtra.length === 0
     && schemaNotDocumented.length === 0 && documentedNotInSchema.length === 0);
   // Issue #352: --values validates its own file, so a missing .env is not a skip then.
   const skippedValues = schemaOpt && !fileExplicit && !envFileFound && valuesOpt === null;
@@ -1429,6 +1470,8 @@ async function runCheck() {
       envMissing,
     };
     if (valuesOpt !== null) result.valuesFile = valuesOpt;
+    // Only present when there are findings, so the JSON shape of a passing run is unchanged.
+    if (placeholders.length) result.placeholders = placeholders;
     if (schemaOpt) {
       result.schemaNotDocumented = schemaNotDocumented;
       result.documentedNotInSchema = documentedNotInSchema;
@@ -1448,10 +1491,11 @@ async function runCheck() {
     valuesExtra.forEach(k => console.log(`EXTRA in ${valuesOpt}: ${k} (not in ${fileOpt})`));
     envMissing.forEach(k => console.log(`MISSING in .env: ${k} (in ${fileOpt}, not set locally)`));
     invalid.forEach(e => console.log(`INVALID${valuesOpt !== null ? ` in ${valuesOpt}` : ''}: ${e}`));
+    placeholders.forEach(k => console.log(`PLACEHOLDER in ${valuesOpt !== null ? valuesOpt : '.env'}: ${k} (value [REDACTED] is an unreplaced template placeholder; set a real value)`));
     schemaNotDocumented.forEach(k => console.log(`NOT DOCUMENTED: ${k} (in schema, missing from ${fileOpt})`));
     documentedNotInSchema.forEach(k => console.log(`NOT IN SCHEMA: ${k} (in ${fileOpt}, not declared in the schema)`));
     if (!usedNotDocumented.length && !documentedNotUsed.length && !secrets.length && !envExtra.length && !envMissing.length && !invalid.length
-      && !valuesExtra.length
+      && !placeholders.length && !valuesExtra.length
       && !schemaNotDocumented.length && !documentedNotInSchema.length) {
       console.log(`env-saaf: all clean — code and ${fileOpt} match.`);
     }
