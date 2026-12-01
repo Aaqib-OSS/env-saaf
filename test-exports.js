@@ -10,8 +10,8 @@ const path = require('node:path');
 const ROOT = __dirname;
 const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 const EXPECTED = [
-  'EnvSaafError', 'diffEnv', 'generateExample', 'loadEnv', 'loadEnvAsync', 'maskSecrets',
-  'maskValue', 'parseEnvFile', 'scanCode', 'scanCodeLocations', 'scanDir', 'scanDirLocations',
+  'EnvSaafError', 'diffEnv', 'extractInlineEnvSchemas', 'generateExample', 'loadEnv', 'loadEnvAsync', 'maskSecrets',
+  'maskValue', 'parseEnvFile', 'scanCode', 'scanCodeLocations', 'scanDir', 'scanDirInlineEnvSchemas', 'scanDirLocations',
   'toJsonSchema', 'validateEnv', 'validateSchema',
 ];
 

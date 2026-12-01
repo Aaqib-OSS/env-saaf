@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: `check` validates `.env` values against an inline `validateEnv` / `loadEnv` object-literal schema found in code, the same way a `--schema` run reports invalid values (exit 1, key and expected type). An explicit `--schema` file still takes precedence. Non-literal schemas are ignored without crashing (fixes #569).
 - Added: `env-saaf diff <fileA> <fileB>` compares two env files and reports keys only in A or only in B (exit 1 when the key sets differ, 0 when they match, 2 for usage or I/O errors). Default output and `--json` name keys only, never values. `--values` also lists keys present in both files whose values differ (fixes #475).
 
 - Added: `scanCode` now detects top-level keys in inline object-literal schemas passed to `validateEnv({...})` and `loadEnv({...})`, so `check` no longer reports those keys as `UNUSED` (fixes #438).
