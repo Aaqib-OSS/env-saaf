@@ -249,7 +249,7 @@ function defaultShapeError(key, type, value) {
       : `${key}: "default" must be a string or an array`;
   }
   if (canonical === 'date') {
-    return value instanceof Date || DEFAULT_SCALAR_TYPES.includes(typeof value)
+    return value instanceof Date || typeof value === 'string'
       ? null
       : `${key}: "default" must be a string or a Date`;
   }
