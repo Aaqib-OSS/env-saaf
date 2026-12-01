@@ -984,6 +984,9 @@ npx env-saaf check . --schema ./env.schema.js  # also validate the values in .en
 npx env-saaf check . --fix  # append missing keys to .env.example (placeholders from --schema when given) instead of only reporting them — with --schema, schema keys missing from the template are appended too
 npx env-saaf check . --schema ./env.schema.js --values .env.production  # validate another environment file's values
 npx env-saaf print . --schema ./env.schema.js  # print the coerced values (defaults applied, secrets masked)
+npx env-saaf diff .env .env.production  # keys only in one file (exit 1 when the key sets differ); never prints values
+npx env-saaf diff .env .env.production --values  # also list keys whose values differ (names only)
+npx env-saaf diff .env .env.production --json  # { onlyInA, onlyInB, changed }
 
 npx env-saaf scan ./src --json  # JSON object containing the used vars
 npx env-saaf check . --watch    # re-run check whenever the code, .env.example/.env or schema changes (Ctrl-C to stop)
