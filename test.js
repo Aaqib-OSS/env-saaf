@@ -988,7 +988,8 @@ assert.deepStrictEqual(diffEnv([], []), { usedNotDocumented: [], documentedNotUs
     assert.deepStrictEqual(parseEnvFile(input), {
       _NAME9: 'a=b # literal', SINGLE: 'MY KEY=literal',
       MULTI: 'first\napp.name=literal\nMY-KEY=literal\nMY KEY=literal\nlast',
-      PLAIN: '1', EMPTY: '',
+      PLAIN: '1', EMPTY: '# MY-KEY=ignored',
+
     });
   }
 }
@@ -1052,7 +1053,8 @@ assert.deepStrictEqual(diffEnv([], []), { usedNotDocumented: [], documentedNotUs
       const prefix = pick(['', 'export ', 'export\t']);
       const comment = pick(['', ' # trailing', '\t# trailing']);
       lines.push(pick(spaces) + prefix + key + pick(spaces) + '=' + pick(spaces) + encoded + comment);
-      expected[key] = value;
+      expected[key] = encoded === '' && comment ? comment.trim() : value;
+
     }
 
     const valid = lines.join(newline) + newline;
@@ -1446,7 +1448,8 @@ assert.ok(!ex.includes('sk_live'));
   const { parseEnvFile, loadEnv } = require('./index');
   assert.deepStrictEqual(
     parseEnvFile('PORT=3000 # my port\nDEBUG=true # enable logs\nNAME="x # y"\nNOTE=\'a # b\' # trailing\nEMPTY= # nothing\nURL=https://example.com/#frag\n'),
-    { PORT: '3000', DEBUG: 'true', NAME: 'x # y', NOTE: 'a # b', EMPTY: '', URL: 'https://example.com/#frag' }
+    { PORT: '3000', DEBUG: 'true', NAME: 'x # y', NOTE: 'a # b', EMPTY: '# nothing', URL: 'https://example.com/#frag' }
+
   );
   // end-to-end: a .env file with inline comments validates via loadEnv
   const fs = require('node:fs');
@@ -5364,6 +5367,116 @@ assert.deepStrictEqual(
   assert.match(exArr, /^DEFAULTS=80;443$/m);
   assert.match(exArr, /^SECRET_LIST=a,b,c$/m);
 }
+
+// Issue #468: `array` items may be double-quoted so a value can contain the
+// separator — CSV-style, with "" as an escaped quote. The same parsing
+// applies to array defaults given as strings, and to values read from a
+// .env file (a quoted segment followed by more content is kept whole).
+{
+  // The issue's repro.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"a,b",c' }).A,
+    ['a,b', 'c'],
+  );
+  // Escaped quotes: a doubled quote inside a quoted item is one quote.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"say ""hi""",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // A backslash-escaped quote works too, like double-quoted .env values.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"say \\"hi\\"",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // Whitespace around a quoted item is tolerated; its exact content survives.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: ' "a,b" , c ' }).A,
+    ['a,b', 'c'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '" a ",b' }).A,
+    [' a ', 'b'],
+  );
+  // Typed items coerce quoted items the same as unquoted ones.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'int' } }, { A: '" 5 ",6' }).A,
+    [5, 6],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'url' } }, { A: '"https://a.example/x,y",https://b.example' }).A,
+    ['https://a.example/x,y', 'https://b.example'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'boolean' } }, { A: '"yes",no' }).A,
+    [true, false],
+  );
+  // Custom and multi-character separators.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', separator: ';' } }, { A: '"a;b";c' }).A,
+    ['a;b', 'c'],
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', separator: '::' } }, { A: '"a::b"::c' }).A,
+    ['a::b', 'c'],
+  );
+  // A quoted item may hold a newline via the \n escape, like double-quoted
+  // .env values.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: '"a\\nb",c' }).A,
+    ['a\nb', 'c'],
+  );
+  // Unquoted items behave exactly as before, including trim: false.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', trim: false } }, { A: ' a , b ' }).A,
+    [' a ', ' b '],
+  );
+  // `of: 'json'` is exempt: quotes there are JSON string syntax, not CSV
+  // quoting — `"word"` must reach JSON.parse with its quotes.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', of: 'json', separator: '|' } }, { A: '{"n":1}|false|"word"|[2]|null' }).A,
+    [{ n: 1 }, false, 'word', [2], null],
+  );
+  // A quote in the middle of an unquoted item stays literal.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, { A: 'say "hi",x' }).A,
+    ['say "hi"', 'x'],
+  );
+  // The same parsing applies to array defaults given as strings.
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', default: '"a,b",c' } }, {}).A,
+    ['a,b', 'c'],
+  );
+  // Malformed quotes fail with the key and the item index.
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"a,b' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: unterminated quoted item — a double-quoted array item must end with a closing " (e.g. \'"a,b",c\')',
+  );
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"a"b,c' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: unexpected "b,c" after quoted item — a quoted item must be followed by "," or the end of the value',
+  );
+  // A quoted empty item is still an empty item: rejected, or dropped by skipEmpty.
+  assert.throws(
+    () => validateEnv({ A: { type: 'array' } }, { A: '"",c' }),
+    err => err instanceof EnvSaafError && err.errors[0] === 'A[0]: expected a non-empty value, got ""',
+  );
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array', skipEmpty: true } }, { A: '"",c' }).A,
+    ['c'],
+  );
+  // .env file values keep the quotes: a quoted segment followed by more
+  // content is a mixed value, not a truncated quoted value.
+  assert.deepStrictEqual(parseEnvFile('A="a,b",c\n'), { A: '"a,b",c' });
+  assert.deepStrictEqual(parseEnvFile('A="a,b" , c\n'), { A: '"a,b" , c' });
+  assert.deepStrictEqual(
+    validateEnv({ A: { type: 'array' } }, parseEnvFile('A="a,b",c\n')).A,
+    ['a,b', 'c'],
+  );
+  // Whole quoted values and comments after a closing quote are unchanged.
+  assert.deepStrictEqual(parseEnvFile('A="x # y"\n'), { A: 'x # y' });
+  assert.deepStrictEqual(parseEnvFile('A="x" # note\n'), { A: 'x' });
+}
+
 // Issue #205: aliases must not populate multiple declared keys.
 {
   const cases = [
@@ -8278,6 +8391,75 @@ for (const head of ['process.env', 'import.meta.env']) {
 
 assert.deepStrictEqual(scanCode("const env = process.env; env['DB.PORT']; env[`MY-KEY`];"), ['DB.PORT', 'MY-KEY']);
 
+// Issue #438: scanCode — keys from inline validateEnv/loadEnv schemas.
+{
+  // Basic schema keys.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {}, DATABASE_URL: {} });'),
+    ['DATABASE_URL', 'PORT']
+  );
+
+  assert.deepStrictEqual(
+    scanCode('loadEnv({ HOST: {}, API_KEY: {} });'),
+    ['API_KEY', 'HOST']
+  );
+
+  // Only top-level keys should be collected.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: { nested: { SECRET: {} } } });'),
+    ['PORT']
+  );
+
+  // Quoted keys.
+  assert.deepStrictEqual(
+    scanCode(`validateEnv({ "PORT": {}, 'DATABASE_URL': {} });`),
+    ['DATABASE_URL', 'PORT']
+  );
+
+  // Comments and strings must not produce false positives.
+  assert.deepStrictEqual(
+    scanCode('// validateEnv({ FAKE: {} })\nvalidateEnv({ REAL: {} });'),
+    ['REAL']
+  );
+
+  assert.deepStrictEqual(
+    scanCode('const text = "loadEnv({ FAKE: {} })"; loadEnv({ REAL: {} });'),
+    ['REAL']
+  );
+
+  // Non-literal arguments must be ignored.
+  assert.deepStrictEqual(
+    scanCode('validateEnv(schema); loadEnv(require("./schema"));'),
+    []
+  );
+
+  // Only the first argument is treated as the schema.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {} }, { SECOND_ARG: {} });'),
+    ['PORT']
+  );
+
+  // scanCodeLocations must preserve the original key positions.
+  {
+    const result = scanCodeLocations(
+      'validateEnv({\n  PORT: {},\n  DATABASE_URL: {}\n});'
+    );
+
+  assert.deepStrictEqual(
+    result.vars,
+    ['DATABASE_URL', 'PORT']
+    );
+
+  assert.strictEqual(result.locations.PORT[0].line, 2);
+  assert.strictEqual(result.locations.DATABASE_URL[0].line, 3);
+  }
+
+  // Multiple calls.
+  assert.deepStrictEqual(
+    scanCode('validateEnv({ PORT: {} }); loadEnv({ HOST: {}, API_KEY: {} });'),
+    ['API_KEY', 'HOST', 'PORT']
+  );
+}
 // Issue #465: JSON Schema preserves each unordered conflict exactly once.
 {
   for (const schema of [
@@ -10673,4 +10855,23 @@ Promise.all([pathsStringTest, watchModeTest, watchModeErrorPathTest, watchModeEs
   assert.throws(() => validateSchema({ A: { type: 'array', of: 'emial' } }), /did you mean "email"/i);
   assert.throws(() => validateSchema({ A: { type: 'unrelated' } }), e =>
     e.errors[0] === 'A: unknown type "unrelated"');
+}
+
+// Issue #567: unquoted values starting with '#' are data, not inline comments.
+{
+  assert.deepStrictEqual(
+    parseEnvFile('THEME_COLOR=#FF0000\nFOO= #FF0000\nWITH_COMMENT=#FF0000 # primary\nBAR=baz # comment\nNO_SPACE=bar#baz\n# full-line comment\nQUOTED="#FF0000 # kept"\n'),
+    {
+      THEME_COLOR: '#FF0000',
+      FOO: '#FF0000',
+      WITH_COMMENT: '#FF0000',
+      BAR: 'baz',
+      NO_SPACE: 'bar#baz',
+      QUOTED: '#FF0000 # kept',
+    },
+  );
+  assert.deepStrictEqual(
+    validateEnv({ THEME_COLOR: { type: 'string', required: true } }, parseEnvFile('THEME_COLOR=#FF0000\n')),
+    { THEME_COLOR: '#FF0000' },
+  );
 }

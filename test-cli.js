@@ -72,7 +72,42 @@ try {
     assert.strictEqual(r.status, 0, `clean check should exit 0, got ${r.status}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /all clean/);
   }
+  // --- check: inline validateEnv/loadEnv schemas count as env usage (issue #438)
+  {
+    const dir = mkProject({
+      'src/app.js': `
+        validateEnv({
+          PORT: {},
+          DATABASE_URL: {}
+        });
 
+        loadEnv({
+          HOST: {},
+          API_KEY: {}
+        });
+
+        const mode = process.env.NODE_ENV;
+      `,
+      '.env.example': `
+        PORT=
+        DATABASE_URL=
+        HOST=
+        API_KEY=
+        NODE_ENV=
+      `,
+    });
+
+    const r = run(['check', dir], dir);
+
+    assert.strictEqual(
+      r.status,
+      0,
+      `inline schemas should count as env usage: ${r.stdout}${r.stderr}`
+    );
+
+    assert.match(r.stdout, /all clean/);
+    assert.ok(!/UNUSED/.test(r.stdout), `no UNUSED warnings: ${r.stdout}`);
+  }
   // --- check: code reads a key the example does not document -> exit 1, MISSING on stdout
   {
     const dir = mkProject({ 'src/app.js': 'console.log(process.env.SECRET_TOKEN);\n', '.env.example': 'PORT=\n' });
@@ -519,7 +554,7 @@ try {
     assert.strictEqual(revealed.stdout, 'HIDDEN=alpha,beta\nAPI_KEY=12,34\n');
   }
 
-  // --- print: bigint items and separator-containing defaults stay literal (#529) ---
+  // --- print: bigint items stay literal; separator-containing items are quoted (#529, #468) ---
   {
     const dir = mkProject({
       '.env': '',
@@ -530,8 +565,9 @@ try {
     });
     const text = run(['print', dir, '--schema', 'env.schema.js'], dir);
     assert.strictEqual(text.status, 0, text.stderr);
-    // Escaping items that contain the separator is deferred to #468.
-    assert.strictEqual(text.stdout, 'IDS=9007199254740993,-9007199254740993\nVALUES=a,b,c\n');
+    // Issue #468: an item containing the separator is quoted, so the printed
+    // line parses back to the same values instead of splitting in two.
+    assert.strictEqual(text.stdout, 'IDS=9007199254740993,-9007199254740993\nVALUES="a,b",c\n');
   }
 
   // --- print text output round-trips through parseEnvFile + validateEnv (#536)
@@ -667,6 +703,26 @@ try {
     assert.deepStrictEqual(validateEnv(schema, parseEnvFile(textOut.stdout)), expected);
   }
 
+  // --- print quotes array items that contain the separator, so text output round-trips (#468)
+  {
+    const dir = mkProject({
+      '.env': 'NAMES="Doe, John",Smith\nNOTES="say ""hi""",ok\nPLAIN=alpha,beta\n',
+      'env.schema.js': `module.exports = {
+        NAMES: { type: 'array' },
+        NOTES: { type: 'array' },
+        PLAIN: { type: 'array' },
+      };\n`,
+    });
+    const textOut = run(['print', dir, '--schema', 'env.schema.js'], dir);
+    assert.strictEqual(textOut.status, 0, textOut.stderr);
+    assert.match(textOut.stdout, /^NAMES="Doe, John",Smith$/m);
+    assert.match(textOut.stdout, /^NOTES="say ""hi""",ok$/m);
+    assert.match(textOut.stdout, /^PLAIN=alpha,beta$/m);
+    const schema = require(path.join(dir, 'env.schema.js'));
+    const expected = validateEnv(schema, parseEnvFile(fs.readFileSync(path.join(dir, '.env'), 'utf8')));
+    assert.deepStrictEqual(validateEnv(schema, parseEnvFile(textOut.stdout)), expected);
+  }
+
   // --- unknown command prints usage and exits 2 -------------------------------
   {
     const dir = mkProject({});
@@ -730,6 +786,88 @@ try {
     const revealedPayload = JSON.parse(revealed.stdout);
     assert.strictEqual(revealedPayload.ORDER_ID, '9007199254740993');
     assert.strictEqual(revealedPayload.PORT, 8080);
+  }
+
+  // Issue #569: check validates .env against an inline schema found in code.
+  {
+    const dir = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    const r = run(['check', dir, '--json'], dir);
+    assert.strictEqual(r.status, 1, r.stderr + r.stdout);
+    const payload = JSON.parse(r.stdout);
+    assert.ok(Array.isArray(payload.invalid) && payload.invalid.length >= 1, r.stdout);
+    assert.ok(payload.invalid.some((e) => /PORT/.test(typeof e === 'string' ? e : JSON.stringify(e))), r.stdout);
+    assert.ok(/int|integer|number|PORT/i.test(JSON.stringify(payload.invalid)), r.stdout);
+
+    const okDir = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      '.env': 'PORT=3000\n',
+      '.env.example': 'PORT=\n',
+    });
+    const ok = run(['check', okDir, '--json'], okDir);
+    assert.strictEqual(ok.status, 0, ok.stderr + ok.stdout);
+    const okPayload = JSON.parse(ok.stdout);
+    assert.deepStrictEqual(okPayload.invalid || [], []);
+
+    const schemaFile = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ PORT: { type: 'int' } });\n",
+      'env.schema.js': "module.exports = { PORT: { type: 'string' } };\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    // --schema wins: 'abc' is valid as a string, so the inline int rule is not applied.
+    const schemaWins = run(['check', schemaFile, '--schema', 'env.schema.js', '--json'], schemaFile);
+    assert.strictEqual(schemaWins.status, 0, schemaWins.stderr + schemaWins.stdout);
+
+    const nonLiteral = mkProject({
+      'src/app.js': "const schema = { PORT: { type: 'int' } };\nvalidateEnv(schema);\nconsole.log(process.env.PORT);\n",
+      '.env': 'PORT=abc\n',
+      '.env.example': 'PORT=\n',
+    });
+    const ignored = run(['check', nonLiteral, '--json'], nonLiteral);
+    assert.strictEqual(ignored.status, 0, ignored.stderr + ignored.stdout);
+  }
+
+  // Issue #475: `diff` compares two env files by key set (and optionally values).
+  {
+    const dir = mkProject({
+      '.env': 'PORT=3000\nHOST=localhost\nSECRET=alpha\n',
+      '.env.production': 'PORT=8080\nHOST=localhost\nDEBUG=false\n',
+    });
+    const r = run(['diff', '.env', '.env.production'], dir);
+    assert.strictEqual(r.status, 1, r.stderr);
+    assert.ok(/only in \.env: SECRET/.test(r.stdout), r.stdout);
+    assert.ok(/only in \.env\.production: DEBUG/.test(r.stdout), r.stdout);
+    assert.ok(!/changed/.test(r.stdout), `values stay hidden without --values: ${r.stdout}`);
+    assert.ok(!/alpha|8080|3000|false/.test(r.stdout + r.stderr), `no values leaked: ${r.stdout}${r.stderr}`);
+
+    const sameKeys = run(['diff', '.env', '.env'], dir);
+    assert.strictEqual(sameKeys.status, 0, sameKeys.stderr);
+    assert.ok(/same keys/.test(sameKeys.stdout), sameKeys.stdout);
+
+    const withValues = run(['diff', '.env', '.env.production', '--values'], dir);
+    assert.strictEqual(withValues.status, 1, withValues.stderr);
+    assert.ok(/changed: PORT/.test(withValues.stdout), withValues.stdout);
+    assert.ok(!/3000|8080|alpha/.test(withValues.stdout + withValues.stderr), `no values leaked with --values: ${withValues.stdout}`);
+
+    const json = run(['diff', '.env', '.env.production', '--json'], dir);
+    assert.strictEqual(json.status, 1, json.stderr);
+    const payload = JSON.parse(json.stdout);
+    assert.deepStrictEqual(payload.onlyInA, ['SECRET']);
+    assert.deepStrictEqual(payload.onlyInB, ['DEBUG']);
+    assert.deepStrictEqual(payload.changed, ['PORT']);
+    assert.strictEqual(payload.ok, false);
+
+    const missing = run(['diff', '.env', '.env.missing'], dir);
+    assert.strictEqual(missing.status, 2, missing.stderr);
+    assert.ok(/not found/.test(missing.stderr), missing.stderr);
+
+    const usage = run(['diff', '.env'], dir);
+    assert.strictEqual(usage.status, 2, usage.stderr);
+    assert.ok(/two files/.test(usage.stderr), usage.stderr);
   }
 
   // --- the assertions are real: a deliberately wrong exit-code expectation fails

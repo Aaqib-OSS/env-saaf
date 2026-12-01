@@ -23,6 +23,7 @@
  *                           .env.example (or the --file given) that no code reads are reported
  *                           as UNUSED warnings (stderr; `unused` in --json), never an exit code
  *   env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] — load and validate the env file, then print the coerced values with sensitive rules and secret-named keys masked; --reveal prints the real values instead (local debugging only, never in CI logs)
+ *   env-saaf diff  <fileA> <fileB> [--json] [--values] — compare two env files: keys only in A, keys only in B, and with --values the keys whose values differ (issue #475). Default output names keys only, never values. Exit 0 when the key sets are identical, 1 when they differ, 2 for usage or I/O errors
  *   env-saaf example [dir] [--write[=file]] [--force] [--schema file] — print a .env.example draft from code
  *                           usage (v1.0.0); --write saves it to .env.example (or the file
  *                           named) instead, refusing to overwrite unless --force is given
@@ -51,7 +52,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { types: { isModuleNamespaceObject } } = require('node:util');
-const { scanCode, scanCodeLocations, scanDir, scanDirLocations, parseEnvFile, diffEnv, validateEnv, EnvSaafError, generateExample, toJsonSchema, maskValue } = require('./index');
+const { scanCode, scanCodeLocations, scanDir, scanDirLocations, extractInlineEnvSchemas, scanDirInlineEnvSchemas, parseEnvFile, diffEnv, validateEnv, EnvSaafError, generateExample, toJsonSchema, maskValue } = require('./index');
 
 const argv = process.argv.slice(2);
 // --version / -v is global: report the installed version wherever it appears, before anything else runs
@@ -62,7 +63,7 @@ if (argv.includes('--version') || argv.includes('-v')) {
 // Output is already plain in every mode, including when NO_COLOR is set.
 while (argv[0] === '--no-color') argv.shift();
 const cmd = argv[0];
-const USAGE = 'Usage: env-saaf check [dir | file] [--file name] [--schema file] [--values file] [--exclude pattern] [--json] [--json-schema] [--watch] [--fix] | env-saaf scan [dir | file | --stdin] [--file name] [--exclude pattern] [--json] [--watch] | env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] | env-saaf example [dir] [--write[=file]] [--force] [--schema file] | env-saaf init [dir] [--schema file] [--force] [--from-example[=file] | --from-env[=file]]\n'
+const USAGE = 'Usage: env-saaf check [dir | file] [--file name] [--schema file] [--values file] [--exclude pattern] [--json] [--json-schema] [--watch] [--fix] | env-saaf scan [dir | file | --stdin] [--file name] [--exclude pattern] [--json] [--watch] | env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] | env-saaf example [dir] [--write[=file]] [--force] [--schema file] | env-saaf init [dir] [--schema file] [--force] [--from-example[=file] | --from-env[=file]] | env-saaf diff <fileA> <fileB> [--json] [--values]\n'
   + 'Global options: --no-color, --version / -v (before or after the command).';
 // --help / -h / help: print usage and exit 0 (asking for help is not an error — this used to exit 2)
 if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
@@ -102,6 +103,8 @@ let stdinOpt = false;
 let fixOpt = false;
 // Issue #352: check --schema --values validates another file's values.
 let valuesOpt = null;
+// Issue #475: `diff --values` lists keys whose values differ (boolean; never prints the values).
+let diffValuesOpt = false;
 // Issue #355: repeatable --exclude patterns for scan and check.
 const excludeOpts = [];
 
@@ -136,6 +139,7 @@ for (let i = 1; i < argv.length; i++) {
   else if (a.startsWith('--file=')) { fileOpt = a.slice('--file='.length); fileExplicit = true; }
   else if (a === '--schema' && argv[i + 1]) schemaOpt = argv[++i];
   else if (a.startsWith('--schema=')) schemaOpt = a.slice('--schema='.length);
+  else if (cmd === 'diff' && a === '--values') diffValuesOpt = true;
   else if (a === '--values' && argv[i + 1]) valuesOpt = argv[++i];
   else if (a.startsWith('--values=')) valuesOpt = a.slice('--values='.length);
   else if (a === '--exclude' && argv[i + 1]) excludeOpts.push(argv[++i]);
@@ -202,6 +206,7 @@ const COMMAND_FLAGS = {
   print: ['--schema', '--file', '--json', '--reveal'],
   example: ['--write', '--force', '--schema'],
   init: ['--schema', '--force', '--from-example', '--from-env', '--groups'],
+  diff: ['--json', '--values'],
 };
 // Issue #354: project config — the CLI reads defaults from the `env-saaf` key
 // in the project's package.json, so `check` / `scan` / `print` / `example` /
@@ -297,6 +302,7 @@ if (COMMAND_FLAGS[cmd]) {
   if (fixOpt) seenFlags.add('--fix');
   if (stdinOpt) seenFlags.add('--stdin');
   if (valuesOpt !== null) seenFlags.add('--values');
+  if (diffValuesOpt) seenFlags.add('--values');
   if (excludeOpts.length) seenFlags.add('--exclude');
   if (fromEnvOpt !== null) seenFlags.add('--from-env');
   if (fromExampleOpt !== null) seenFlags.add('--from-example');
@@ -310,7 +316,8 @@ if (COMMAND_FLAGS[cmd]) {
     else if (fromEnvOpt !== null && fromExampleOpt !== null) flagError = '--from-env cannot be combined with --from-example';
     else if (stdinOpt && positional.length > 0) flagError = '--stdin cannot be combined with a directory argument';
     else if (stdinOpt && watchOpt) flagError = '--stdin cannot be combined with --watch';
-    else if (valuesOpt !== null && !schemaOpt) flagError = '--values needs --schema <file>';
+    else if (cmd !== 'diff' && valuesOpt !== null && !schemaOpt) flagError = '--values needs --schema <file>';
+    else if (cmd === 'diff' && valuesOpt !== null) flagError = 'diff --values does not take a file name';
   }
   if (flagError) {
     const message = `env-saaf: ${flagError}`;
@@ -976,6 +983,18 @@ function quotePrintValue(shown) {
     .replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
 }
 
+// Issue #468: quote one array item for print text output when it would not
+// survive a plain join + re-parse — it contains the separator, a double
+// quote, a newline, a ' #' sequence or a leading '#', or it has
+// leading/trailing whitespace. CSV-style double quotes with "" for an inner
+// quote and the same \n / \r escapes quotePrintValue uses, so the printed
+// line round-trips through parseEnvFile + validateEnv.
+function quoteArrayItem(shown, separator) {
+  if (!shown.includes(separator) && !/[\n\r"]|^#| #|^\s|\s$/.test(shown)) return shown;
+  return '"' + shown.replace(/\\/g, '\\\\').replace(/"/g, '""')
+    .replace(/\n/g, '\\n').replace(/\r/g, '\\r') + '"';
+}
+
 function printEffective(schema, values, prefix = '', lines = []) {
   for (const [key, rule] of Object.entries(schema)) {
     if (!Object.prototype.hasOwnProperty.call(values, key)) continue;
@@ -985,12 +1004,23 @@ function printEffective(schema, values, prefix = '', lines = []) {
       const value = values[key];
       // Only array rules use delimited env syntax; a json rule may also
       // contain an array, and masked arrays are already redacted strings.
-      const shown = rule.type === 'array' && Array.isArray(value)
-        ? value.map(item => rule.of === 'json' ? JSON.stringify(item) : formatPrintValue(item))
-          .join(rule.separator ?? ',')
-        : formatPrintValue(value);
+      // Issue #468: array items are quoted per item when they contain the
+      // separator (or a quote, newline, ' #' or leading/trailing space), so
+      // print output round-trips; the whole-value quotePrintValue must not
+      // run on top of that, or the quotes themselves would be quoted.
+      let shown;
+      let arrayPrinted = false;
       const isJson = rule.type === 'json' || (rule.type === 'array' && rule.of === 'json');
-      lines.push(`${prefix}${key}=${isJson ? shown : quotePrintValue(shown)}`);
+      if (rule.type === 'array' && Array.isArray(value)) {
+        arrayPrinted = true;
+        shown = rule.of === 'json'
+          ? value.map(item => JSON.stringify(item)).join(rule.separator ?? ',')
+          : value.map(item => quoteArrayItem(formatPrintValue(item), rule.separator ?? ','))
+            .join(rule.separator ?? ',');
+      } else {
+        shown = formatPrintValue(value);
+      }
+      lines.push(`${prefix}${key}=${isJson || arrayPrinted ? shown : quotePrintValue(shown)}`);
     }
   }
   return lines;
@@ -1311,7 +1341,32 @@ async function runCheck() {
       }
     }
   }
-  // Issue #428: --fix appends the missing keys to the template file instead
+  // Issue #569: with no --schema file, validate .env against an inline
+  // validateEnv/loadEnv object literal found in the scanned code. An
+  // explicit --schema always wins. Non-literal schemas are ignored.
+  if (!schemaOpt) {
+    const inlineSchemas = scanFile !== null
+      ? extractInlineEnvSchemas(readScanFile())
+      : scanDirInlineEnvSchemas(dir, { exclude: excludeOpts });
+    if (inlineSchemas.length) {
+      const inlineSchema = Object.assign({}, ...inlineSchemas);
+      const targetName = fileExplicit ? fileOpt : (envFileFound ? '.env' : null);
+      if (targetName) {
+        const rawValues = readEnvFile(path.join(dir, targetName));
+        const guard = secrets.length > 0 ? buildExampleGuard(inlineSchema, secrets, isolatedExample) : null;
+        const values = guard
+          ? Object.fromEntries(Object.entries(rawValues).filter(([k]) => !guard.strip.has(k)))
+          : rawValues;
+        try {
+          validateEnv(inlineSchema, values);
+        } catch (e) {
+          if (!(e instanceof EnvSaafError)) throw e;
+          invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
+        }
+      }
+    }
+  }
+    // Issue #428: --fix appends the missing keys to the template file instead
   // of only reporting them. It only ever adds: existing keys and values are
   // left untouched, nothing is removed, and the real .env is never written —
   // only the template file (--file names it when given). With a schema, each
@@ -1482,7 +1537,71 @@ function watchLoop() {
   });
 }
 
-if (cmd === 'scan' || cmd === 'check') {
+
+// Issue #475: compare two env files. Default output lists key names only —
+// never values, including for keys that look like secrets. `--values` adds
+// the names of keys present in both files with different values. Exit 0 when
+// the key sets are identical, 1 when they differ, 2 for usage or I/O errors.
+function runDiff() {
+  if (positional.length !== 2) {
+    const message = 'env-saaf: diff needs two files: env-saaf diff <fileA> <fileB>';
+    if (jsonMode) console.log(JSON.stringify({ ok: false, error: message }));
+    else console.error(message);
+    fatalExit(2);
+  }
+  const fileA = positional[0];
+  const fileB = positional[1];
+  const readOne = (name) => {
+    let text;
+    try {
+      const st = fs.statSync(name);
+      if (!st.isFile()) {
+        const message = `env-saaf: ${name} is not a file`;
+        if (jsonMode) console.log(JSON.stringify({ ok: false, error: message }));
+        else console.error(message);
+        fatalExit(2);
+      }
+      text = fs.readFileSync(name, 'utf8');
+    } catch (e) {
+      if (e && e.code === 'ENOENT') {
+        const message = `env-saaf: ${name} not found`;
+        if (jsonMode) console.log(JSON.stringify({ ok: false, error: message }));
+        else console.error(message);
+        fatalExit(2);
+      }
+      const message = `env-saaf: cannot read ${name}: ${e.message}`;
+      if (jsonMode) console.log(JSON.stringify({ ok: false, error: message }));
+      else console.error(message);
+      fatalExit(2);
+    }
+    return parseEnvFile(text);
+  };
+  const envA = readOne(fileA);
+  const envB = readOne(fileB);
+  const keysA = Object.keys(envA);
+  const keysB = Object.keys(envB);
+  const setB = new Set(keysB);
+  const setA = new Set(keysA);
+  const onlyInA = keysA.filter((k) => !setB.has(k));
+  const onlyInB = keysB.filter((k) => !setA.has(k));
+  const changed = keysA.filter((k) => setB.has(k) && envA[k] !== envB[k]);
+  const keySetsDiffer = onlyInA.length > 0 || onlyInB.length > 0;
+  if (jsonMode) {
+    console.log(JSON.stringify({ ok: !keySetsDiffer, onlyInA, onlyInB, changed }));
+  } else {
+    if (onlyInA.length) console.log(`only in ${fileA}: ${onlyInA.join(', ')}`);
+    if (onlyInB.length) console.log(`only in ${fileB}: ${onlyInB.join(', ')}`);
+    if (diffValuesOpt && changed.length) console.log(`changed: ${changed.join(', ')}`);
+    if (!keySetsDiffer && !(diffValuesOpt && changed.length)) {
+      console.log(`env-saaf: ${fileA} and ${fileB} have the same keys`);
+    }
+  }
+  return keySetsDiffer ? 1 : 0;
+}
+
+if (cmd === 'diff') {
+  process.exit(runDiff());
+} else if (cmd === 'scan' || cmd === 'check') {
   if (watchOpt) {
     watchLoop(); // runs until Ctrl-C
   } else if (stdinOpt) {

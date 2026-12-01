@@ -3,6 +3,14 @@
 ## Unreleased
 
 - Fixed: `validateSchema` rejects a `default` whose shape its type cannot produce (`default: {}` on a `string` rule used to become `"[object Object]"` at runtime), including inside grouped schemas. The shapes the types document keep working: a parsed value for `json`, an array or string for `array`, and a Date or date string for `date` (fixes #568).
+- Added: `check` validates `.env` values against an inline `validateEnv` / `loadEnv` object-literal schema found in code, the same way a `--schema` run reports invalid values (exit 1, key and expected type). An explicit `--schema` file still takes precedence. Non-literal schemas are ignored without crashing (fixes #569).
+- Added: `env-saaf diff <fileA> <fileB>` compares two env files and reports keys only in A or only in B (exit 1 when the key sets differ, 0 when they match, 2 for usage or I/O errors). Default output and `--json` name keys only, never values. `--values` also lists keys present in both files whose values differ (fixes #475).
+
+- Added: `scanCode` now detects top-level keys in inline object-literal schemas passed to `validateEnv({...})` and `loadEnv({...})`, so `check` no longer reports those keys as `UNUSED` (fixes #438).
+- Added: `array` values are parsed CSV-style — a double-quoted item may contain the separator (`NAMES="Doe, John",Smith` gives `['Doe, John', 'Smith']`), `""` inside a quoted item is an escaped quote, whitespace around a quoted item is tolerated, and a quoted item keeps its exact content. Typed items (`of: 'int'`, `of: 'url'`, …) coerce quoted items the same as unquoted ones, and the same parsing applies to array defaults given as strings and to values read from a `.env` file (a quoted segment followed by more content is kept whole instead of silently truncated). An unterminated quote or text after a quoted item fails with the key and the item index. `print` quotes array items that contain the separator (or a quote, newline, ` #` or leading/trailing space), so printed output round-trips (fixes #468).
+
+- Fixed: `parseEnvFile` no longer treats unquoted values starting with `#` (such as `THEME_COLOR=#FF0000` or `FOO= #FF0000`) as inline comments and drops them to `""`. An inline `#` comment now starts only when preceded by whitespace (or at the start of a line for full-line comments); `FOO=bar #baz`, `FOO=bar#baz` and quoted values are unchanged (fixes #567).
+
 
 ## 1.10.0 — 2026-11-30
 
