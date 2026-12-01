@@ -1199,7 +1199,9 @@ async function loadSchemaFile() {
     // Issue #184: when the schema file is one Node treats as an ES module,
     // say so plainly and name the fix instead of surfacing the raw
     // `ReferenceError: module is not defined` text.
-    let detail = e && typeof e.message === 'string' ? e.message : String(e);
+    // Issue #578: Node appends a multi-line `Require stack:` block to the
+    // message of a failed require(); only the first line is the reason.
+    let detail = (e && typeof e.message === 'string' ? e.message : String(e)).split('\n')[0];
     if (/ES module|module is not defined/.test(detail)) {
       detail += ' — in a "type": "module" project the schema must be a .cjs file (e.g. env.schema.cjs)';
     }
