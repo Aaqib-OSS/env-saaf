@@ -10794,6 +10794,27 @@ const pathsStringTest = (async () => {
   );
 }
 
+// Issue #577: date defaults only accept a Date or a date string, not other scalars.
+{
+  const message = 'D: "default" must be a string or a Date';
+  for (const value of [123, 0, true, false, 123n, [], {}, null]) {
+    const schema = { D: { type: 'date', default: value } };
+    for (const check of [validateSchema, s => validateEnv(s, {})]) {
+      assert.throws(() => check(schema), err => err instanceof EnvSaafError
+        && err.message.startsWith('Invalid schema:') && err.errors.includes(message));
+    }
+  }
+  assert.throws(
+    () => validateSchema({ APP: { prefix: 'APP_', schema: { D: { type: 'date', default: 123 } } } }),
+    err => err instanceof EnvSaafError && err.errors.includes('APP_' + message),
+  );
+  for (const value of ['2026-01-31', new Date('2026-01-31T00:00:00.000Z')]) {
+    const schema = { D: { type: 'date', default: value } };
+    assert.doesNotThrow(() => validateSchema(schema));
+    assert.strictEqual(validateEnv(schema, {}).D.toISOString(), '2026-01-31T00:00:00.000Z');
+  }
+}
+
 // Issue #519: validateSchema rejects a default that is not in `choices` (or fails coercion).
 {
   assert.throws(
