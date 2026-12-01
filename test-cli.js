@@ -974,6 +974,21 @@ try {
     const self = run(['check', template, '--file', '.env.example', '--schema', 'env.schema.js'], template);
     assert.strictEqual(self.status, 0, self.stdout + self.stderr);
 
+    const spelled = run(['check', template, '--values', './.env.example', '--schema', 'env.schema.js'], template);
+    assert.strictEqual(spelled.status, 0, spelled.stdout + spelled.stderr);
+
+    // Data and deliberate choices are not leftovers; a sample built from the
+    // actual rule (protocols, separator) still is.
+    const shaped = mkProject({
+      'src/app.js': 'console.log(process.env.ITEMS, process.env.CACHE, process.env.MAILS, process.env.HOOK, process.env.SITES);\n',
+      '.env.example': 'ITEMS=\nCACHE=\nMAILS=\nHOOK=\nSITES=\n',
+      'env.schema.js': "module.exports = {\n  ITEMS: { type: 'json' },\n  CACHE: { type: 'string', choices: ['none'] },\n  MAILS: { type: 'array', of: 'email', choices: ['user@example.com', 'admin@example.com', 'dev@example.com'] },\n  HOOK: { type: 'url', protocols: ['http'] },\n  SITES: { type: 'array', of: 'url', separator: ';' },\n};\n",
+      '.env': 'ITEMS=[1,2,3]\nCACHE=" none "\nMAILS=user@example.com,admin@example.com,dev@example.com\nHOOK=http://example.com\nSITES=https://a.example;https://b.example;https://c.example\n',
+    });
+    const shapedRun = run(['check', shaped, '--schema', 'env.schema.js', '--json'], shaped);
+    assert.strictEqual(shapedRun.status, 1, shapedRun.stdout + shapedRun.stderr);
+    assert.deepStrictEqual(JSON.parse(shapedRun.stdout).placeholders, ['HOOK', 'SITES']);
+
     const inline = mkProject({
       'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ API_KEY: { type: 'string' } });\n",
       '.env': 'API_KEY=your_value_here\n',

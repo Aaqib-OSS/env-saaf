@@ -758,17 +758,48 @@ function generatedExamplePlaceholders() {
   return generatedPlaceholders;
 }
 
+// Options that change what generateExample writes for a url or email sample.
+// `default` and `choices` are left out on purpose: they would replace the
+// sample with a value somebody picked.
+const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator', 'minItems', 'maxItems', 'minLength', 'maxLength'];
+
+// The sample generateExample would write for this url/email rule (or array of
+// them), so `protocols`, `separator` and item counts are honoured.
+function ruleSamplePlaceholder(rule) {
+  const itemType = rule.type === 'array' ? rule.of : rule.type;
+  if (itemType !== 'url' && itemType !== 'email') return null;
+  const shape = {};
+  for (const option of SAMPLE_SHAPE_OPTIONS) if (rule[option] !== undefined) shape[option] = rule[option];
+  try {
+    const sample = parseEnvFile(generateExample({ VALUE: shape })).VALUE;
+    return sample ? sample.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+// validateEnv trims the value and checks `choices` per array item.
+function isDeclaredChoice(raw, rule) {
+  if (!rule || !Array.isArray(rule.choices)) return false;
+  const choices = rule.choices.map(String);
+  const items = rule.type === 'array' ? raw.split(rule.separator === undefined ? ',' : rule.separator) : [raw];
+  return items.every(item => choices.includes(item.trim()));
+}
+
 // Keys of a real values file whose value is still a template placeholder.
 // Names only, so a value is never echoed. A value the schema lists in `choices`
-// was picked on purpose (CACHE=none), so it is not a leftover.
+// was picked on purpose (CACHE=none), and a `json` value such as [1,2,3] is data.
 function findPlaceholderKeys(values, rules) {
   return Object.keys(values).filter((key) => {
     const raw = values[key];
     if (typeof raw !== 'string') return false;
-    const v = raw.trim();
-    if (!isPlaceholderWord(v) && !generatedExamplePlaceholders().has(v.toLowerCase())) return false;
     const rule = rules.get(key);
-    return !(rule && Array.isArray(rule.choices) && rule.choices.includes(raw));
+    if (rule && rule.type === 'json') return false;
+    const v = raw.trim();
+    const sample = rule ? ruleSamplePlaceholder(rule) : null;
+    const matches = isPlaceholderWord(v) || generatedExamplePlaceholders().has(v.toLowerCase())
+      || (sample !== null && v.toLowerCase() === sample);
+    return matches && !isDeclaredChoice(raw, rule);
   });
 }
 
@@ -1377,7 +1408,7 @@ async function runCheck() {
         if (!(e instanceof EnvSaafError)) throw e;
         invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
       }
-      if (targetName !== fileOpt) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(schema));
+      if (path.join(dir, targetName) !== examplePath) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(schema));
       if (valuesOpt !== null) {
         valuesExtra = Object.keys(rawValues).filter((k) => !documented.includes(k) && !declared.includes(k));
       }
@@ -1405,7 +1436,7 @@ async function runCheck() {
           if (!(e instanceof EnvSaafError)) throw e;
           invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
         }
-        if (targetName !== fileOpt) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(inlineSchema));
+        if (path.join(dir, targetName) !== examplePath) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(inlineSchema));
       }
     }
   }
