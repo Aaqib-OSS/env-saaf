@@ -980,10 +980,10 @@ try {
     // Data and deliberate choices are not leftovers; a sample built from the
     // actual rule (protocols, separator) still is.
     const shaped = mkProject({
-      'src/app.js': 'console.log(process.env.ITEMS, process.env.CACHE, process.env.MAILS, process.env.HOOK, process.env.HOME_URL, process.env.ALERTS, process.env.SITES, process.env.APP_NAME, process.env.POSTGRES_DB, process.env.KEY);\n',
-      '.env.example': 'ITEMS=\nCACHE=\nMAILS=\nHOOK=\nHOME_URL=\nALERTS=\nSITES=\nAPP_NAME=\nPOSTGRES_DB=\nKEY=\n',
-      'env.schema.js': "module.exports = {\n  ITEMS: { type: 'json' },\n  CACHE: { type: 'string', choices: ['none'] },\n  MAILS: { type: 'array', of: 'email', choices: ['user@example.com', 'admin@example.com', 'dev@example.com'] },\n  HOOK: { type: 'url', protocols: ['http'] },\n  HOME_URL: { type: 'url', default: 'https://example.com' },\n  ALERTS: { type: 'array', of: 'email', default: ['user@example.com ', 'admin@example.com'] },\n  SITES: { type: 'array', of: 'url', separator: ';' },\n};\n",
-      '.env': 'ITEMS=[1,2,3]\nCACHE=" none "\nMAILS=user@example.com,admin@example.com,dev@example.com\nHOOK=http://example.com\nHOME_URL=https://example.com\nALERTS=user@example.com,admin@example.com\nSITES=https://a.example;https://b.example;https://c.example\nAPP_NAME=my-app\nPOSTGRES_DB=my_database\nKEY=your_api_key_here\n',
+      'src/app.js': 'console.log(process.env.ITEMS, process.env.CACHE, process.env.MAILS, process.env.HOOK, process.env.HOME_URL, process.env.HUGE, process.env.ALERTS, process.env.SITES, process.env.APP_NAME, process.env.POSTGRES_DB, process.env.KEY);\n',
+      '.env.example': 'ITEMS=\nCACHE=\nMAILS=\nHOOK=\nHOME_URL=\nHUGE=\nALERTS=\nSITES=\nAPP_NAME=\nPOSTGRES_DB=\nKEY=\n',
+      'env.schema.js': "module.exports = {\n  ITEMS: { type: 'json' },\n  CACHE: { type: 'string', choices: ['none'] },\n  MAILS: { type: 'array', of: 'email', choices: ['user@example.com', 'admin@example.com', 'dev@example.com'] },\n  HOOK: { type: 'url', protocols: ['http'] },\n  HOME_URL: { type: 'url', default: 'https://example.com' },\n  HUGE: { type: 'array', of: 'url', minItems: 1000000000 },\n  ALERTS: { type: 'array', of: 'email', default: ['user@example.com ', 'admin@example.com'] },\n  SITES: { type: 'array', of: 'url', separator: ';' },\n};\n",
+      '.env': 'ITEMS=[1,2,3]\nCACHE=" none "\nMAILS=user@example.com,admin@example.com,dev@example.com\nHOOK=http://example.com\nHOME_URL=https://example.com\nHUGE=https://app.test\nALERTS=user@example.com,admin@example.com\nSITES=https://a.example;https://b.example;https://c.example\nAPP_NAME=my-app\nPOSTGRES_DB=my_database\nKEY=your_api_key_here\n',
     });
     const shapedRun = run(['check', shaped, '--schema', 'env.schema.js', '--json'], shaped);
     assert.strictEqual(shapedRun.status, 1, shapedRun.stdout + shapedRun.stderr);

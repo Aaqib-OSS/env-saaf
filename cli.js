@@ -775,7 +775,9 @@ function generatedExamplePlaceholders() {
 // Options that change what generateExample writes for a url or email sample.
 // `default` and `choices` are left out on purpose: they would replace the
 // sample with a value somebody picked.
-const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator', 'minItems', 'maxItems', 'minLength', 'maxLength'];
+const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator'];
+// An inline schema is not validated, so a huge minItems must not size the sample.
+const SAMPLE_ITEM_LIMIT = 20;
 
 // The sample generateExample would write for this url/email rule (or array of
 // them), so `protocols`, `separator` and item counts are honoured.
@@ -784,6 +786,9 @@ function ruleSamplePlaceholder(rule) {
   if (itemType !== 'url' && itemType !== 'email') return null;
   const shape = {};
   for (const option of SAMPLE_SHAPE_OPTIONS) if (rule[option] !== undefined) shape[option] = rule[option];
+  for (const option of ['minItems', 'maxItems']) {
+    if (Number.isInteger(rule[option]) && rule[option] >= 0 && rule[option] <= SAMPLE_ITEM_LIMIT) shape[option] = rule[option];
+  }
   try {
     const sample = parseEnvFile(generateExample({ VALUE: shape })).VALUE;
     return sample ? sample.toLowerCase() : null;
