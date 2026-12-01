@@ -612,25 +612,39 @@ function shannonEntropy(str) {
   return entropy;
 }
 
-// The wording-based half of the placeholder test, shared with the values check
-// (issue #579). The distinct-character rule lives only in isPlaceholderToken:
-// it would also match real values such as PORT=3000.
+function hasRandomSegment(v) {
+  return !v.split(/[-_]/).every(seg => seg.length < 16 || /^[a-z]+$/i.test(seg));
+}
+
+function isSlug(v) {
+  return /^[a-z0-9_-]+$/.test(v) || /^[A-Z0-9_-]+$/.test(v);
+}
+
+// The unambiguous half of the placeholder test, shared with the values check
+// (issue #579): brackets, the word list, `your_*` and `*_here`. The rest lives
+// only in isPlaceholderToken, because `my-app` or `set-cookie` are real values.
 function isPlaceholderWord(v) {
   if (/^(?:<[^>]+>|\[[^\]]+\]|\$\{[^}]+\})$/.test(v)) return true;
   const lower = v.toLowerCase();
   if (PLACEHOLDER_WORDS.has(lower)) return true;
-  if (/^[a-z0-9_-]+$/.test(v) || /^[A-Z0-9_-]+$/.test(v)) {
-    const noRandomSegment = v.split(/[-_]/).every(seg => seg.length < 16 || /^[a-z]+$/i.test(seg));
-    if (noRandomSegment) {
-      if (/^(?:your|my|insert|enter|put|fill|set|add|paste|replace|change)[-_][a-z0-9_-]+$/.test(lower)) return true;
-      if (/^[a-z0-9_-]+[-_](?:here|placeholder|redacted|changeme|example|sample|dummy)$/.test(lower)) return true;
-    }
+  if (isSlug(v) && !hasRandomSegment(v)) {
+    if (/^your[-_][a-z0-9_-]+$/.test(lower)) return true;
+    if (/^[a-z0-9_-]+[-_](?:here|placeholder|redacted|changeme)$/.test(lower)) return true;
   }
   return false;
 }
 
+// The template secret check also treats a value of two or fewer distinct
+// characters and the looser prefixes and suffixes below as placeholders. A
+// values check cannot: they would also match PORT=3000 and APP_NAME=my-app.
 function isPlaceholderToken(v) {
-  return new Set(v).size <= 2 || isPlaceholderWord(v);
+  if (new Set(v).size <= 2 || isPlaceholderWord(v)) return true;
+  const lower = v.toLowerCase();
+  if (isSlug(v) && !hasRandomSegment(v)) {
+    if (/^(?:my|insert|enter|put|fill|set|add|paste|replace|change)[-_][a-z0-9_-]+$/.test(lower)) return true;
+    if (/^[a-z0-9_-]+[-_](?:example|sample|dummy)$/.test(lower)) return true;
+  }
+  return false;
 }
 
 function isHexPlaceholder(v) {
