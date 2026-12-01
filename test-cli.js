@@ -870,6 +870,31 @@ try {
     assert.ok(/two files/.test(usage.stderr), usage.stderr);
   }
 
+  // Issue #576: `diff --values` exits 1 when a value differs, even when the
+  // key sets match (it used to print `changed: ...` and still exit 0).
+  {
+    const dir = mkProject({
+      '.env': 'PORT=3000\nHOST=localhost\n',
+      '.env.production': 'PORT=8080\nHOST=localhost\n',
+    });
+    const withValues = run(['diff', '.env', '.env.production', '--values'], dir);
+    assert.strictEqual(withValues.status, 1, withValues.stderr);
+    assert.ok(/changed: PORT/.test(withValues.stdout), withValues.stdout);
+    assert.ok(!/3000|8080/.test(withValues.stdout + withValues.stderr), `no values leaked: ${withValues.stdout}`);
+
+    const json = run(['diff', '.env', '.env.production', '--values', '--json'], dir);
+    assert.strictEqual(json.status, 1, json.stderr);
+    const payload = JSON.parse(json.stdout);
+    assert.strictEqual(payload.ok, false);
+    assert.deepStrictEqual(payload.onlyInA, []);
+    assert.deepStrictEqual(payload.onlyInB, []);
+    assert.deepStrictEqual(payload.changed, ['PORT']);
+
+    // Same keys and same values: still exit 0 with --values.
+    const same = run(['diff', '.env', '.env', '--values'], dir);
+    assert.strictEqual(same.status, 0, same.stderr);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });

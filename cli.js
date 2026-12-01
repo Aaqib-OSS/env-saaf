@@ -23,7 +23,7 @@
  *                           .env.example (or the --file given) that no code reads are reported
  *                           as UNUSED warnings (stderr; `unused` in --json), never an exit code
  *   env-saaf print [dir] [--schema file] [--file name] [--json] [--reveal] — load and validate the env file, then print the coerced values with sensitive rules and secret-named keys masked; --reveal prints the real values instead (local debugging only, never in CI logs)
- *   env-saaf diff  <fileA> <fileB> [--json] [--values] — compare two env files: keys only in A, keys only in B, and with --values the keys whose values differ (issue #475). Default output names keys only, never values. Exit 0 when the key sets are identical, 1 when they differ, 2 for usage or I/O errors
+ *   env-saaf diff  <fileA> <fileB> [--json] [--values] — compare two env files: keys only in A, keys only in B, and with --values the keys whose values differ (issue #475). Default output names keys only, never values. Exit 0 when the key sets are identical (and no value differs under --values), 1 when they differ, 2 for usage or I/O errors
  *   env-saaf example [dir] [--write[=file]] [--force] [--schema file] — print a .env.example draft from code
  *                           usage (v1.0.0); --write saves it to .env.example (or the file
  *                           named) instead, refusing to overwrite unless --force is given
@@ -1541,7 +1541,8 @@ function watchLoop() {
 // Issue #475: compare two env files. Default output lists key names only —
 // never values, including for keys that look like secrets. `--values` adds
 // the names of keys present in both files with different values. Exit 0 when
-// the key sets are identical, 1 when they differ, 2 for usage or I/O errors.
+// the key sets are identical (and no value differs under `--values`), 1 when
+// they differ, 2 for usage or I/O errors.
 function runDiff() {
   if (positional.length !== 2) {
     const message = 'env-saaf: diff needs two files: env-saaf diff <fileA> <fileB>';
@@ -1586,8 +1587,11 @@ function runDiff() {
   const onlyInB = keysB.filter((k) => !setA.has(k));
   const changed = keysA.filter((k) => setB.has(k) && envA[k] !== envB[k]);
   const keySetsDiffer = onlyInA.length > 0 || onlyInB.length > 0;
+  // Issue #576: with --values, a reported value change is a difference too —
+  // `diff --values` used to print `changed: ...` and still exit 0.
+  const differs = keySetsDiffer || (diffValuesOpt && changed.length > 0);
   if (jsonMode) {
-    console.log(JSON.stringify({ ok: !keySetsDiffer, onlyInA, onlyInB, changed }));
+    console.log(JSON.stringify({ ok: !differs, onlyInA, onlyInB, changed }));
   } else {
     if (onlyInA.length) console.log(`only in ${fileA}: ${onlyInA.join(', ')}`);
     if (onlyInB.length) console.log(`only in ${fileB}: ${onlyInB.join(', ')}`);
@@ -1596,7 +1600,7 @@ function runDiff() {
       console.log(`env-saaf: ${fileA} and ${fileB} have the same keys`);
     }
   }
-  return keySetsDiffer ? 1 : 0;
+  return differs ? 1 : 0;
 }
 
 if (cmd === 'diff') {
