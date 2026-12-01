@@ -775,7 +775,7 @@ function generatedExamplePlaceholders() {
 // Options that change what generateExample writes for a url or email sample.
 // `default` and `choices` are left out on purpose: they would replace the
 // sample with a value somebody picked.
-const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator'];
+const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator', 'minLength', 'maxLength'];
 // An inline schema is not validated, so a huge minItems must not size the sample.
 const SAMPLE_ITEM_LIMIT = 20;
 
