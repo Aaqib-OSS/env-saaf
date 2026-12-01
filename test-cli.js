@@ -895,6 +895,38 @@ try {
     assert.strictEqual(same.status, 0, same.stderr);
   }
 
+  // Issue #578: a --schema file that cannot be loaded reports one clean line
+  // and exit 2, without Node's `Require stack:` block.
+  {
+    const dir = mkProject({
+      'src/app.js': SRC_WITH_USAGE,
+      '.env.example': EXAMPLE_BOTH,
+      'throws.schema.js': "throw new Error('boom while loading');\n",
+      'broken.schema.json': '{ "PORT": ',
+    });
+    const missing = run(['check', dir, '--schema', 'nope.json'], dir);
+    assert.strictEqual(missing.status, 2, missing.stdout + missing.stderr);
+    assert.ok(missing.stderr.startsWith('env-saaf: cannot load schema nope.json: '), missing.stderr);
+    assert.ok(!/Require stack/.test(missing.stdout + missing.stderr), missing.stderr);
+    assert.strictEqual(missing.stderr.trim().split('\n').length, 1, missing.stderr);
+
+    const missingJson = run(['check', dir, '--schema', 'nope.json', '--json'], dir);
+    assert.strictEqual(missingJson.status, 2, missingJson.stderr);
+    const payload = JSON.parse(missingJson.stdout);
+    assert.strictEqual(payload.ok, false);
+    assert.ok(payload.error.startsWith('env-saaf: cannot load schema nope.json: '), payload.error);
+    assert.ok(!/Require stack|\n/.test(payload.error), payload.error);
+
+    const throws = run(['check', dir, '--schema', 'throws.schema.js'], dir);
+    assert.strictEqual(throws.status, 2, throws.stderr);
+    assert.strictEqual(throws.stderr.trim(), 'env-saaf: cannot load schema throws.schema.js: boom while loading');
+
+    const malformed = run(['check', dir, '--schema', 'broken.schema.json'], dir);
+    assert.strictEqual(malformed.status, 2, malformed.stderr);
+    assert.ok(malformed.stderr.startsWith('env-saaf: cannot load schema broken.schema.json: '), malformed.stderr);
+    assert.strictEqual(malformed.stderr.trim().split('\n').length, 1, malformed.stderr);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });
