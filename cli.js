@@ -612,17 +612,37 @@ function shannonEntropy(str) {
   return entropy;
 }
 
-function isPlaceholderToken(v) {
+function hasRandomSegment(v) {
+  return !v.split(/[-_]/).every(seg => seg.length < 16 || /^[a-z]+$/i.test(seg));
+}
+
+function isSlug(v) {
+  return /^[a-z0-9_-]+$/.test(v) || /^[A-Z0-9_-]+$/.test(v);
+}
+
+// The unambiguous half of the placeholder test, shared with the values check
+// (issue #579): brackets, the word list, `your_*` and `*_here`. The rest lives
+// only in isPlaceholderToken, because `my-app` or `set-cookie` are real values.
+function isPlaceholderWord(v) {
   if (/^(?:<[^>]+>|\[[^\]]+\]|\$\{[^}]+\})$/.test(v)) return true;
-  if (new Set(v).size <= 2) return true;
   const lower = v.toLowerCase();
   if (PLACEHOLDER_WORDS.has(lower)) return true;
-  if (/^[a-z0-9_-]+$/.test(v) || /^[A-Z0-9_-]+$/.test(v)) {
-    const noRandomSegment = v.split(/[-_]/).every(seg => seg.length < 16 || /^[a-z]+$/i.test(seg));
-    if (noRandomSegment) {
-      if (/^(?:your|my|insert|enter|put|fill|set|add|paste|replace|change)[-_][a-z0-9_-]+$/.test(lower)) return true;
-      if (/^[a-z0-9_-]+[-_](?:here|placeholder|redacted|changeme|example|sample|dummy)$/.test(lower)) return true;
-    }
+  if (isSlug(v) && !hasRandomSegment(v)) {
+    if (/^your[-_][a-z0-9_-]+$/.test(lower)) return true;
+    if (/^[a-z0-9_-]+[-_](?:here|placeholder|redacted|changeme)$/.test(lower)) return true;
+  }
+  return false;
+}
+
+// The template secret check also treats a value of two or fewer distinct
+// characters and the looser prefixes and suffixes below as placeholders. A
+// values check cannot: they would also match PORT=3000 and APP_NAME=my-app.
+function isPlaceholderToken(v) {
+  if (new Set(v).size <= 2 || isPlaceholderWord(v)) return true;
+  const lower = v.toLowerCase();
+  if (isSlug(v) && !hasRandomSegment(v)) {
+    if (/^(?:my|insert|enter|put|fill|set|add|paste|replace|change)[-_][a-z0-9_-]+$/.test(lower)) return true;
+    if (/^[a-z0-9_-]+[-_](?:example|sample|dummy)$/.test(lower)) return true;
   }
   return false;
 }
@@ -732,6 +752,82 @@ function isSecretExampleValue(raw, depth = 0) {
     if (parts.length >= 2) return parts.some(part => isSecretExampleValue(part, depth + 1));
   }
   return isSecretToken(v);
+}
+
+// Issue #579: values `generateExample` writes for string, url and email rules.
+// Read from the generator so the values check never keeps a second list. Typed
+// samples that are also plausible real values (3000, localhost, UTC) are left out.
+let generatedPlaceholders = null;
+function generatedExamplePlaceholders() {
+  if (generatedPlaceholders === null) {
+    const text = generateExample({
+      TEXT: {},
+      URL: { type: 'url' },
+      EMAIL: { type: 'email' },
+      URLS: { type: 'array', of: 'url' },
+      EMAILS: { type: 'array', of: 'email' },
+    });
+    generatedPlaceholders = new Set(Object.values(parseEnvFile(text)).map(v => v.toLowerCase()));
+  }
+  return generatedPlaceholders;
+}
+
+// Options that change what generateExample writes for a url or email sample.
+// `default` and `choices` are left out on purpose: they would replace the
+// sample with a value somebody picked.
+const SAMPLE_SHAPE_OPTIONS = ['type', 'of', 'protocols', 'separator', 'minLength', 'maxLength'];
+// An inline schema is not validated, so a huge minItems must not size the sample.
+const SAMPLE_ITEM_LIMIT = 20;
+
+// The sample generateExample would write for this url/email rule (or array of
+// them), so `protocols`, `separator` and item counts are honoured.
+function ruleSamplePlaceholder(rule) {
+  const itemType = rule.type === 'array' ? rule.of : rule.type;
+  if (itemType !== 'url' && itemType !== 'email') return null;
+  const shape = {};
+  for (const option of SAMPLE_SHAPE_OPTIONS) if (rule[option] !== undefined) shape[option] = rule[option];
+  for (const option of ['minItems', 'maxItems']) {
+    if (Number.isInteger(rule[option]) && rule[option] >= 0 && rule[option] <= SAMPLE_ITEM_LIMIT) shape[option] = rule[option];
+  }
+  try {
+    const sample = parseEnvFile(generateExample({ VALUE: shape })).VALUE;
+    return sample ? sample.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+// A value the schema itself names was chosen on purpose: validateEnv trims the
+// value and checks `choices` per array item, and a `default` is declared.
+function isDeclaredValue(raw, rule) {
+  if (!rule) return false;
+  const separator = rule.separator === undefined ? ',' : rule.separator;
+  if (rule.default !== undefined && typeof rule.default !== 'object'
+    && String(rule.default).trim() === raw.trim()) return true;
+  if (Array.isArray(rule.default)
+    && rule.default.map(item => String(item).trim()).join(separator) === raw.split(separator).map(item => item.trim()).join(separator)) return true;
+  if (!Array.isArray(rule.choices)) return false;
+  const choices = rule.choices.map(String);
+  const items = rule.type === 'array' ? raw.split(separator) : [raw];
+  return items.every(item => choices.includes(item.trim()));
+}
+
+// Keys of a real values file whose value is still a template placeholder.
+// Names only, so a value is never echoed. A value the schema lists in `choices`
+// or declares as its `default` was picked on purpose, and a `json` value such
+// as [1,2,3] is data.
+function findPlaceholderKeys(values, rules) {
+  return Object.keys(values).filter((key) => {
+    const raw = values[key];
+    if (typeof raw !== 'string') return false;
+    const rule = rules.get(key);
+    if (rule && rule.type === 'json') return false;
+    const v = raw.trim();
+    const sample = rule ? ruleSamplePlaceholder(rule) : null;
+    const matches = isPlaceholderWord(v) || generatedExamplePlaceholders().has(v.toLowerCase())
+      || (sample !== null && v.toLowerCase() === sample);
+    return matches && !isDeclaredValue(raw, rule);
+  });
 }
 
 // Parse the template without consulting ambient process.env so `${API_KEY}` in
@@ -1297,6 +1393,7 @@ async function runCheck() {
   // is skipped. Failures land in the existing `invalid` field (the library's
   // errors already name the key) and fail the check like a missing key.
   let invalid = [];
+  let placeholders = [];
   // Issue #358: the schema is a third source of truth; report both directions
   // against the example file, using flattened group names.
   let schemaNotDocumented = [];
@@ -1338,6 +1435,7 @@ async function runCheck() {
         if (!(e instanceof EnvSaafError)) throw e;
         invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
       }
+      if (path.join(dir, targetName) !== examplePath) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(schema));
       if (valuesOpt !== null) {
         valuesExtra = Object.keys(rawValues).filter((k) => !documented.includes(k) && !declared.includes(k));
       }
@@ -1365,6 +1463,7 @@ async function runCheck() {
           if (!(e instanceof EnvSaafError)) throw e;
           invalid = guard ? guardValidationErrors(e.errors, guard) : e.errors;
         }
+        if (path.join(dir, targetName) !== examplePath) placeholders = findPlaceholderKeys(rawValues, flattenedSchemaRules(inlineSchema));
       }
     }
   }
@@ -1402,12 +1501,12 @@ async function runCheck() {
   const scaffoldAhead = used.length === 0 && documented.length > 0
     && usedNotDocumented.length === 0 && secrets.length === 0
     && envExtra.length === 0 && envMissing.length === 0 && invalid.length === 0
-    && valuesExtra.length === 0
+    && placeholders.length === 0 && valuesExtra.length === 0
     && schemaNotDocumented.length === 0 && documentedNotInSchema.length === 0;
   const scaffoldNote = `no process.env usage found in code yet — ${documented.length} ${documented.length === 1 ? 'key' : 'keys'} in ${fileOpt} ${documented.length === 1 ? 'is' : 'are'} not used by any code yet`;
   const ok = scaffoldAhead || (usedNotDocumented.length === 0 && documentedNotUsed.length === 0
     && secrets.length === 0 && envExtra.length === 0 && envMissing.length === 0 && invalid.length === 0
-    && valuesExtra.length === 0
+    && placeholders.length === 0 && valuesExtra.length === 0
     && schemaNotDocumented.length === 0 && documentedNotInSchema.length === 0);
   // Issue #352: --values validates its own file, so a missing .env is not a skip then.
   const skippedValues = schemaOpt && !fileExplicit && !envFileFound && valuesOpt === null;
@@ -1429,6 +1528,8 @@ async function runCheck() {
       envMissing,
     };
     if (valuesOpt !== null) result.valuesFile = valuesOpt;
+    // Only present when there are findings, so the JSON shape of a passing run is unchanged.
+    if (placeholders.length) result.placeholders = placeholders;
     if (schemaOpt) {
       result.schemaNotDocumented = schemaNotDocumented;
       result.documentedNotInSchema = documentedNotInSchema;
@@ -1448,10 +1549,11 @@ async function runCheck() {
     valuesExtra.forEach(k => console.log(`EXTRA in ${valuesOpt}: ${k} (not in ${fileOpt})`));
     envMissing.forEach(k => console.log(`MISSING in .env: ${k} (in ${fileOpt}, not set locally)`));
     invalid.forEach(e => console.log(`INVALID${valuesOpt !== null ? ` in ${valuesOpt}` : ''}: ${e}`));
+    placeholders.forEach(k => console.log(`PLACEHOLDER in ${valuesOpt !== null ? valuesOpt : '.env'}: ${k} (value [REDACTED] is an unreplaced template placeholder; set a real value)`));
     schemaNotDocumented.forEach(k => console.log(`NOT DOCUMENTED: ${k} (in schema, missing from ${fileOpt})`));
     documentedNotInSchema.forEach(k => console.log(`NOT IN SCHEMA: ${k} (in ${fileOpt}, not declared in the schema)`));
     if (!usedNotDocumented.length && !documentedNotUsed.length && !secrets.length && !envExtra.length && !envMissing.length && !invalid.length
-      && !valuesExtra.length
+      && !placeholders.length && !valuesExtra.length
       && !schemaNotDocumented.length && !documentedNotInSchema.length) {
       console.log(`env-saaf: all clean — code and ${fileOpt} match.`);
     }

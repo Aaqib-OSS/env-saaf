@@ -927,6 +927,78 @@ try {
     assert.strictEqual(malformed.stderr.trim().split('\n').length, 1, malformed.stderr);
   }
 
+  // Issue #579: a generateExample placeholder left in the real .env fails
+  // `check` with the key named and the value never echoed.
+  {
+    const files = {
+      'src/app.js': 'const k = process.env.API_KEY;\nconst p = process.env.PORT;\nconst u = process.env.SITE_URL;\nconst e = process.env.ADMIN_EMAIL;\nconst d = process.env.DB_PASS;\nconst c = process.env.CACHE;\nconsole.log(k, p, u, e, d, c);\n',
+      '.env.example': 'API_KEY=\nPORT=\nSITE_URL=\nADMIN_EMAIL=\nDB_PASS=\nCACHE=\n',
+      'env.schema.js': "module.exports = {\n  API_KEY: { type: 'string' },\n  PORT: { type: 'port' },\n  SITE_URL: { type: 'url' },\n  ADMIN_EMAIL: { type: 'email' },\n  DB_PASS: { type: 'string', sensitive: true },\n  CACHE: { type: 'string', choices: ['none', 'redis'] },\n};\n",
+    };
+    const bad = mkProject({
+      ...files,
+      '.env': 'API_KEY=your_value_here\nPORT=3000\nSITE_URL=https://example.com\nADMIN_EMAIL=user@example.com\nDB_PASS=changeme\nCACHE=none\n',
+    });
+    const r = run(['check', bad, '--schema', 'env.schema.js'], bad);
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    for (const key of ['API_KEY', 'SITE_URL', 'ADMIN_EMAIL', 'DB_PASS']) {
+      assert.match(r.stdout, new RegExp(`PLACEHOLDER in \\.env: ${key} `));
+    }
+    assert.doesNotMatch(r.stdout, /PLACEHOLDER in \.env: (?:PORT|CACHE) /);
+    assert.doesNotMatch(r.stdout + r.stderr, /your_value_here|example\.com|changeme/);
+    const json = run(['check', bad, '--schema', 'env.schema.js', '--json'], bad);
+    assert.strictEqual(json.status, 1, json.stdout + json.stderr);
+    assert.deepStrictEqual(JSON.parse(json.stdout).placeholders, ['API_KEY', 'SITE_URL', 'ADMIN_EMAIL', 'DB_PASS']);
+    assert.doesNotMatch(json.stdout, /your_value_here|example\.com|changeme/);
+
+    const good = mkProject({
+      ...files,
+      '.env': 'API_KEY=local-dev-key-7f3a\nPORT=3000\nSITE_URL=https://app.test\nADMIN_EMAIL=ops@app.test\nDB_PASS=hunter-two-9\nCACHE=none\n',
+    });
+    const ok = run(['check', good, '--schema', 'env.schema.js', '--json'], good);
+    assert.strictEqual(ok.status, 0, ok.stdout + ok.stderr);
+    assert.strictEqual(JSON.parse(ok.stdout).placeholders, undefined);
+
+    const other = mkProject({ ...files, '.env.production': 'API_KEY=your_value_here\nPORT=3000\n' });
+    const values = run(['check', other, '--schema', 'env.schema.js', '--values', '.env.production'], other);
+    assert.strictEqual(values.status, 1, values.stdout + values.stderr);
+    assert.match(values.stdout, /PLACEHOLDER in \.env\.production: API_KEY /);
+
+    // The template itself is meant to hold placeholders, so validating it
+    // with --file keeps passing.
+    const template = mkProject({
+      'src/app.js': 'console.log(process.env.API_KEY);\n',
+      '.env.example': 'API_KEY=your_value_here\n',
+      'env.schema.js': "module.exports = { API_KEY: { type: 'string' } };\n",
+    });
+    const self = run(['check', template, '--file', '.env.example', '--schema', 'env.schema.js'], template);
+    assert.strictEqual(self.status, 0, self.stdout + self.stderr);
+
+    const spelled = run(['check', template, '--values', './.env.example', '--schema', 'env.schema.js'], template);
+    assert.strictEqual(spelled.status, 0, spelled.stdout + spelled.stderr);
+
+    // Data and deliberate choices are not leftovers; a sample built from the
+    // actual rule (protocols, separator) still is.
+    const shaped = mkProject({
+      'src/app.js': 'console.log(process.env.ITEMS, process.env.CACHE, process.env.MAILS, process.env.HOOK, process.env.HOME_URL, process.env.HUGE, process.env.PADDED, process.env.ALERTS, process.env.SITES, process.env.APP_NAME, process.env.POSTGRES_DB, process.env.KEY);\n',
+      '.env.example': 'ITEMS=\nCACHE=\nMAILS=\nHOOK=\nHOME_URL=\nHUGE=\nPADDED=\nALERTS=\nSITES=\nAPP_NAME=\nPOSTGRES_DB=\nKEY=\n',
+      'env.schema.js': "module.exports = {\n  ITEMS: { type: 'json' },\n  CACHE: { type: 'string', choices: ['none'] },\n  MAILS: { type: 'array', of: 'email', choices: ['user@example.com', 'admin@example.com', 'dev@example.com'] },\n  HOOK: { type: 'url', protocols: ['http'] },\n  HOME_URL: { type: 'url', default: 'https://example.com' },\n  HUGE: { type: 'array', of: 'url', minItems: 1000000000 },\n  PADDED: { type: 'url', minLength: 30 },\n  ALERTS: { type: 'array', of: 'email', default: ['user@example.com ', 'admin@example.com'] },\n  SITES: { type: 'array', of: 'url', separator: ';' },\n};\n",
+      '.env': 'ITEMS=[1,2,3]\nCACHE=" none "\nMAILS=user@example.com,admin@example.com,dev@example.com\nHOOK=http://example.com\nHOME_URL=https://example.com\nHUGE=https://app.test\nPADDED=https://example.com/xxxxxxxxxx\nALERTS=user@example.com,admin@example.com\nSITES=https://a.example;https://b.example;https://c.example\nAPP_NAME=my-app\nPOSTGRES_DB=my_database\nKEY=your_api_key_here\n',
+    });
+    const shapedRun = run(['check', shaped, '--schema', 'env.schema.js', '--json'], shaped);
+    assert.strictEqual(shapedRun.status, 1, shapedRun.stdout + shapedRun.stderr);
+    assert.deepStrictEqual(JSON.parse(shapedRun.stdout).placeholders, ['HOOK', 'PADDED', 'SITES', 'KEY']);
+
+    const inline = mkProject({
+      'src/app.js': "const { validateEnv } = require('env-saaf');\nvalidateEnv({ API_KEY: { type: 'string' } });\n",
+      '.env': 'API_KEY=your_value_here\n',
+      '.env.example': 'API_KEY=\n',
+    });
+    const inlineRun = run(['check', inline], inline);
+    assert.strictEqual(inlineRun.status, 1, inlineRun.stdout + inlineRun.stderr);
+    assert.match(inlineRun.stdout, /PLACEHOLDER in \.env: API_KEY /);
+  }
+
   // --- the assertions are real: a deliberately wrong exit-code expectation fails
   {
     const dir = mkProject({ 'src/app.js': SRC_WITH_USAGE, '.env.example': EXAMPLE_BOTH });
